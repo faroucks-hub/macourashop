@@ -9,7 +9,9 @@ function sessionToken(req){return cookieValue(req,AUTH_COOKIE)}
 function refreshToken(req){return cookieValue(req,REFRESH_COOKIE)}
 async function provider(env,path,method='GET',body,token){
  if(!authConfigured(env))throw authError('L’inscription par e-mail est en cours de configuration.',503);
- const res=await fetch(env.CUSTOMER_AUTH_URL+'/auth/v1'+path,{method,headers:{apikey:env.CUSTOMER_AUTH_PUBLIC_KEY,'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});
+ let res;
+ try{res=await fetch(env.CUSTOMER_AUTH_URL+'/auth/v1'+path,{method,headers:{apikey:env.CUSTOMER_AUTH_PUBLIC_KEY,'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined})}
+ catch{throw authError('Le service de connexion est temporairement indisponible.',503)}
  const data=await res.json().catch(()=>({}));
  if(!res.ok)throw authError(res.status===429?'Trop de tentatives. Réessayez plus tard.':'Connexion ou vérification impossible. Vérifiez vos informations et la confirmation de votre adresse e-mail.',res.status===429?429:res.status===401?401:400);
  return data;

@@ -776,6 +776,15 @@ test('Connexion disponible même si la table locale de limitation est absente',a
   assert.equal(res.status,200);assert.match(res.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Lax/);
  }finally{globalThis.fetch=original}
 });
+test('Panne du fournisseur de connexion signalée sans erreur interne générique',async()=>{
+ const t=await ready(),original=globalThis.fetch;
+ t.env.CUSTOMER_AUTH_URL='https://test.supabase.co';t.env.CUSTOMER_AUTH_PUBLIC_KEY='public-test';
+ globalThis.fetch=async()=>{throw new TypeError('network unavailable')};
+ try{
+  const res=await worker.fetch(new Request(ORIGIN+'/api/auth/login',{method:'POST',headers:{origin:ORIGIN,'content-type':'application/json'},body:JSON.stringify({email:'owner@example.test',password:'password-long-123'})}),t.env);
+  assert.equal(res.status,503);assert.deepEqual(await res.json(),{error:'Le service de connexion est temporairement indisponible.'});
+ }finally{globalThis.fetch=original}
+});
 
 test('Catalogue : filtres combinés sur une même variante, promotions et devises',()=>{
  const products=[{id:'a',name:'Robe',category:'Robes',eur:10000,xof:60000,created:'2026-09-01',merchandising:{promoEUR:5000},variants:[{size:'M',color:'Bleu',stock:0},{size:'L',color:'Rouge',stock:3}]},{id:'b',name:'Robe B',category:'Robes',eur:7000,xof:45000,created:'2026-09-02',variants:[{size:'M',color:'Bleu',stock:2}]}];
