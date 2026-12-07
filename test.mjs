@@ -748,7 +748,7 @@ test('Comptes clients : service absent explicite et aucune inscription simulée'
 test('Comptes clients : cookie sécurisé, identité vérifiée, commandes isolées et aucun droit gérant',async()=>{
  const t=await ready(),original=globalThis.fetch;t.env.CUSTOMER_AUTH_URL='https://test.supabase.co';t.env.CUSTOMER_AUTH_PUBLIC_KEY='public-test';t.env.ADMIN_EMAIL='admin@example.test';
  const user=id=>({id,email:'owner@example.test',email_confirmed_at:new Date().toISOString(),user_metadata:{name:'Cliente'}});
- globalThis.fetch=async(url,options)=>{if(String(url).includes('/token?'))return Response.json({access_token:'client-one',expires_in:3600,user:user('one')});if(String(url).endsWith('/user')){const token=options.headers.authorization;return token==='Bearer client-one'?Response.json(user('one')):token==='Bearer client-two'?Response.json(user('two')):Response.json({}, {status:401})}return new Response('{}',{status:200})};
+ globalThis.fetch=async(url,options)=>{if(String(url).includes('/token?'))return Response.json({access_token:'client-one',refresh_token:'refresh-one',expires_in:3600,user:user('one')});if(String(url).endsWith('/user')){const token=options.headers.authorization;return token==='Bearer client-one'?Response.json(user('one')):token==='Bearer client-two'?Response.json(user('two')):Response.json({}, {status:401})}return new Response('{}',{status:200})};
  const call=async(path,method='GET',body,token='client-one',origin=ORIGIN)=>{const res=await worker.fetch(new Request(ORIGIN+path,{method,headers:{origin,cookie:'__Host-macoura-client='+token,...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined}),t.env);return {status:res.status,data:await res.json(),cookie:res.headers.get('set-cookie')}};
  try{
  assert.equal((await call('/api/auth/login','POST',{email:'owner@example.test',password:'1234567'},'')).status,400);
@@ -764,6 +764,16 @@ test('Comptes clients : cookie sécurisé, identité vérifiée, commandes isol�
  t.env.ADMIN_EMAIL=' owner@example.test ';delete t.env.VERCEL;assert.equal((await call('/api/auth/login','POST',{email:'owner@example.test',password:'password-long-123'},'')).data.admin,true);
  assert.equal((await call('/api/bootstrap')).data.admin,true);assert.equal((await call('/api/admin/data')).status,200);
  assert.match((await call('/api/auth/logout','POST',{})).cookie,/Max-Age=0/);
+ }finally{globalThis.fetch=original}
+});
+test('Connexion disponible même si la table locale de limitation est absente',async()=>{
+ const t=await ready(),original=globalThis.fetch;
+ t.env.CUSTOMER_AUTH_URL='https://test.supabase.co';t.env.CUSTOMER_AUTH_PUBLIC_KEY='public-test';
+ t.env.DB={prepare(){throw new Error('tracking_limits absente')}};
+ globalThis.fetch=async url=>String(url).includes('/token?')?Response.json({access_token:'client-one',refresh_token:'refresh-one',expires_in:3600,user:{id:'one',email:'owner@example.test',email_confirmed_at:new Date().toISOString(),user_metadata:{name:'Cliente'}}}):new Response('{}',{status:200});
+ try{
+  const res=await worker.fetch(new Request(ORIGIN+'/api/auth/login',{method:'POST',headers:{origin:ORIGIN,'content-type':'application/json'},body:JSON.stringify({email:'owner@example.test',password:'password-long-123'})}),t.env);
+  assert.equal(res.status,200);assert.match(res.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Lax/);
  }finally{globalThis.fetch=original}
 });
 

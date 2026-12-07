@@ -362,5 +362,9 @@ export default {
   if(!['GET','HEAD'].includes(req.method))return new Response('Méthode refusée',{status:405});
   const asset=STATIC_ASSETS[path==='/'||path==='/admin'?'/index.html':path];if(!asset)return new Response('Page introuvable',{status:404});
   return new Response(req.method==='HEAD'?null:Uint8Array.from(atob(asset.data),c=>c.charCodeAt(0)),{headers:{'content-type':asset.type,'cache-control':path.startsWith('/assets/')?'public,max-age=86400':'no-cache','x-content-type-options':'nosniff','referrer-policy':'same-origin','content-security-policy':"default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"}});
- }catch(error){return reply({error:error.status?error.message:'Une erreur est survenue. Réessayez sans vider votre panier.'},error.status||500)}}
+ }catch(error){
+  const authRequest=new URL(req.url).pathname.startsWith('/api/auth/');
+  const message=error.status?error.message:authRequest?'Le service de connexion est temporairement indisponible. Réessayez dans quelques instants.':'Une erreur est survenue. Réessayez sans vider votre panier.';
+  return reply({error:message},error.status||500)
+ }}
 };

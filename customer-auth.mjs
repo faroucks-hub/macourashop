@@ -35,10 +35,17 @@ function emailValue(b){const email=String(b.email||'').trim().toLowerCase();if(e
 function passwordValue(b){if(typeof b.password!=='string'||b.password.length<8||b.password.length>20)throw authError('Utilisez un mot de passe de 8 à 20 caractères.');return b.password}
 async function throttle(req,env,action,email){
  const ip=req.headers.get('cf-connecting-ip')||'unknown';
- for(const [value,max] of [[ip,30],[email||ip,6]]){
- const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('auth:'+action+':'+value)))).map(v=>v.toString(16).padStart(2,'0')).join('');
- const row=await env.DB.prepare('INSERT INTO tracking_limits(id,window,attempts) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN attempts+1 ELSE 1 END,window=excluded.window RETURNING attempts').bind(hash,Math.floor(Date.now()/900000)).first();
- if(row.attempts>max)throw authError('Trop de tentatives. Réessayez dans 15 minutes.',429);
+ try{
+  for(const [value,max] of [[ip,30],[email||ip,6]]){
+   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('auth:'+action+':'+value)))).map(v=>v.toString(16).padStart(2,'0')).join('');
+   const row=await env.DB.prepare('INSERT INTO tracking_limits(id,window,attempts) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN attempts+1 ELSE 1 END,window=excluded.window RETURNING attempts').bind(hash,Math.floor(Date.now()/900000)).first();
+   if(row.attempts>max)throw authError('Trop de tentatives. Réessayez dans 15 minutes.',429);
+  }
+ }catch(error){
+  if(error?.status===429)throw error;
+  // Supabase Auth applique aussi ses propres limites. Une table locale de
+  // limitation indisponible ne doit pas bloquer toutes les connexions.
+  console.error('Auth throttle unavailable',error);
  }
 }
 export async function customerAuthApi(req,env){
