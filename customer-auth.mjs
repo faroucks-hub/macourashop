@@ -2,7 +2,7 @@ const AUTH_COOKIE='__Host-macoura-client';
 const REFRESH_COOKIE='__Host-macoura-refresh';
 const AUTH_ORIGIN='https://macourashop.faroucks.chatgpt.site';
 const authOrigin=env=>String(env.SITE_ORIGIN||AUTH_ORIGIN).replace(/\/$/,'');
-export function authConfigured(env){return /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(env.CUSTOMER_AUTH_URL||'')&&!!env.CUSTOMER_AUTH_PUBLIC_KEY}
+export function authConfigured(env){return /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(env.CUSTOMER_AUTH_URL||'')&&!!String(env.CUSTOMER_AUTH_PUBLIC_KEY||'').trim()}
 function authError(message,status=400){return Object.assign(new Error(message),{status})}
 function cookieValue(req,name){const part=(req.headers.get('cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(name+'='));return part?.slice(name.length+1)||''}
 function sessionToken(req){return cookieValue(req,AUTH_COOKIE)}
@@ -10,7 +10,7 @@ function refreshToken(req){return cookieValue(req,REFRESH_COOKIE)}
 async function provider(env,path,method='GET',body,token){
  if(!authConfigured(env))throw authError('L’inscription par e-mail est en cours de configuration.',503);
  let res;
- try{res=await fetch(env.CUSTOMER_AUTH_URL+'/auth/v1'+path,{method,headers:{apikey:env.CUSTOMER_AUTH_PUBLIC_KEY,'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined})}
+ try{res=await fetch(env.CUSTOMER_AUTH_URL+'/auth/v1'+path,{method,headers:{apikey:String(env.CUSTOMER_AUTH_PUBLIC_KEY).trim(),'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined})}
  catch{throw authError('Le service de connexion est temporairement indisponible.',503)}
  const data=await res.json().catch(()=>({}));
  if(!res.ok)throw authError(res.status===429?'Trop de tentatives. Réessayez plus tard.':'Connexion ou vérification impossible. Vérifiez vos informations et la confirmation de votre adresse e-mail.',res.status===429?429:res.status===401?401:400);
