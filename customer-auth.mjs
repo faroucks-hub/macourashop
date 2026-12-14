@@ -13,7 +13,14 @@ async function provider(env,path,method='GET',body,token){
  try{res=await fetch(env.CUSTOMER_AUTH_URL+'/auth/v1'+path,{method,headers:{apikey:String(env.CUSTOMER_AUTH_PUBLIC_KEY).trim(),'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined})}
  catch{throw authError('Le service de connexion est temporairement indisponible.',503)}
  const data=await res.json().catch(()=>({}));
- if(!res.ok)throw authError(res.status===429?'Trop de tentatives. Réessayez plus tard.':'Connexion ou vérification impossible. Vérifiez vos informations et la confirmation de votre adresse e-mail.',res.status===429?429:res.status===401?401:400);
+ if(!res.ok){
+  const code=String(data.error_code||data.code||'').toLowerCase();
+  const message=res.status===429?'Trop de tentatives. Réessayez plus tard.':
+   code==='email_not_confirmed'?'Votre adresse e-mail n’est pas encore confirmée. Ouvrez l’e-mail de confirmation reçu lors de l’inscription.':
+   code==='invalid_credentials'?'Adresse e-mail ou mot de passe incorrect. Utilisez « Mot de passe oublié » si nécessaire.':
+   'Connexion impossible. Vérifiez vos informations ou demandez un nouveau mot de passe.';
+  throw authError(message,res.status===429?429:res.status===401?401:400);
+ }
  return data;
 }
 function publicUser(u){if(!u?.id||!u?.email_confirmed_at)return null;return {id:'customer:'+u.id,email:u.email,name:String(u.user_metadata?.name||'').slice(0,100),phone:String(u.user_metadata?.phone||'').slice(0,30)}}
@@ -66,7 +73,7 @@ export async function customerAuthApi(req,env){
  if(!authConfigured(env))throw authError('L’inscription par e-mail est en cours de configuration.',503);
  if(['signup','login','recover'].includes(action)){
  const email=emailValue(b);await throttle(req,env,action,email);
- if(action==='recover'){try{await provider(env,'/recover','POST',{email})}catch(e){if(e.status===429)throw e}return authReply({message:'Si cette adresse correspond à un compte, un e-mail de récupération vous sera envoyé.'})}
+ if(action==='recover'){try{await provider(env,'/recover?redirect_to='+encodeURIComponent(authOrigin(env)+'/#compte'),'POST',{email})}catch(e){if(e.status===429)throw e}return authReply({message:'Demande enregistrée. Si cette adresse correspond à un compte, vérifiez votre boîte de réception et vos courriers indésirables.'})}
  if(action==='signup'){const password=passwordValue(b),name=String(b.name||'').trim();if(name.length<2||name.length>100)throw authError('Indiquez votre nom (2 à 100 caractères).');await provider(env,'/signup','POST',{email,password,data:{name}});return authReply({message:'Consultez votre messagerie pour confirmer votre inscription. Si vous avez déjà un compte, connectez-vous ou réinitialisez votre mot de passe.'})}
  const session=await provider(env,'/token?grant_type=password','POST',{email,password:passwordValue(b)});if(!session.access_token||!session.refresh_token||!session.user?.email_confirmed_at)throw authError('Confirmez votre adresse e-mail avant de vous connecter.');const admin=!!env.ADMIN_EMAIL&&email===env.ADMIN_EMAIL.trim().toLowerCase();return authReply({ok:true,admin},session);
  }
