@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import worker from './worker.mjs';
+import worker,{handleApi} from './worker.mjs';
 import {ORDER_TRANSITIONS,cancelledOrder,refundedOrder,financeSummary,orderFigures,activityReport,managementRisks} from './operations.mjs';
 import {activityPDF,activityWorkbook} from './reports.mjs';
 import ExcelJS from 'exceljs';
@@ -360,11 +360,24 @@ async function setup(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('PR
  const DB={prepare,batch:async statements=>{sqlite.exec('BEGIN');try{const result=statements.map(s=>({meta:{changes:sqlite.prepare(s.sql).run(...s.args).changes}}));sqlite.exec('COMMIT');return result}catch(e){sqlite.exec('ROLLBACK');throw e}}};
  const objects=new Map(),BUCKET={put:async(key,bytes,meta={})=>objects.set(key,{bytes:new Uint8Array(bytes),httpMetadata:meta.httpMetadata||{},customMetadata:meta.customMetadata||{}}),get:async key=>{const value=objects.get(key);return value?{body:value.bytes,httpMetadata:value.httpMetadata,customMetadata:value.customMetadata}:null},delete:async key=>objects.delete(key)};
  const env={DB,ADMIN_EMAIL:'owner@example.test',BUCKET};
- const call=async(path,method='GET',body,who='owner',origin=ORIGIN)=>{const headers={origin};if(who){headers['oai-authenticated-user-id']=who;headers['oai-authenticated-user-email']=who==='owner'?'owner@example.test':'client@example.test'}if(body)headers['content-type']='application/json';const res=await worker.fetch(new Request(ORIGIN+path,{method,headers,body:body?JSON.stringify(body):undefined}),env);return {status:res.status,data:await res.json()}};
- const raw=async(path,method,body,headers={},who='owner')=>{const h={origin:ORIGIN,...headers};if(who){h['oai-authenticated-user-id']=who;h['oai-authenticated-user-email']=who==='owner'?'owner@example.test':'client@example.test'}return worker.fetch(new Request(ORIGIN+path,{method,headers:h,body}),env)};
+ const identity=async req=>{const who=req.headers.get('x-test-user');return who?{id:'customer:'+who,email:who==='owner'?'owner@example.test':'client@example.test'}:null};
+ const invoke=async req=>{try{return await handleApi(req,env,identity)}catch(error){return new Response(JSON.stringify({error:error.message}),{status:error.status||500,headers:{'content-type':'application/json'}})}};
+ const call=async(path,method='GET',body,who='owner',origin=ORIGIN,extraHeaders={})=>{const headers={origin,'x-vercel-forwarded-for':'203.0.113.10',...extraHeaders};if(who)headers['x-test-user']=who;if(body)headers['content-type']='application/json';const req=new Request(ORIGIN+path,{method,headers,body:body?JSON.stringify(body):undefined});const res=path.startsWith('/api/auth/')?await worker.fetch(req,env):await invoke(req);return {status:res.status,data:await res.json()}};
+ const raw=async(path,method,body,headers={},who='owner')=>{const h={origin:ORIGIN,'x-vercel-forwarded-for':'203.0.113.10',...headers};if(who)h['x-test-user']=who;return invoke(new Request(ORIGIN+path,{method,headers:h,body}))};
  return {call,raw,sqlite,DB,env,objects};}
 const product={name:'Robe essai',category:'Robes',description:'Données synthétiques de test uniquement',eur:6500,xof:42500,image:'',active:true,variants:[{size:'M',color:'Prune',stock:2}]};
 const settings={revision:0,zones:[{id:'ci',name:'Zone test',country:'CI',fee:2500,delay:'Délai test',enabled:true,cod:true},{id:'fr',name:'Zone France test',country:'FR',fee:500,delay:'Délai test',enabled:true,cod:true}],social:{}};
+test('Sécurité admin : les anciens en-têtes oai ne donnent aucun accès',async()=>{
+ const t=await setup(),headers={origin:ORIGIN,'oai-authenticated-user-id':'attacker','oai-authenticated-user-email':'owner@example.test'};
+ const res=await worker.fetch(new Request(ORIGIN+'/api/admin/finances',{headers}),t.env);
+ assert.equal(res.status,403);
+});
+test('Sécurité commandes : limitation par cliente et IP avant épuisement du stock',async()=>{
+ const t=await ready();t.sqlite.prepare('UPDATE variants SET stock=20').run();
+ for(let i=0;i<5;i++)assert.equal((await t.call('/api/orders','POST',order(t.v,{key:crypto.randomUUID()}),'client')).status,201);
+ const blocked=await t.call('/api/orders','POST',order(t.v,{key:crypto.randomUUID()}),'client');assert.equal(blocked.status,429);
+ assert.equal(t.sqlite.prepare('SELECT stock FROM variants').get().stock,15);
+});
 test('Suivi : téléphone et code requis, réponse sans adresse ni coûts privés',async()=>{
  const t=await ready(),created=await t.call('/api/orders','POST',order(t.v),'client'),o=created.data;
  assert.match(o.tracking_code,/^[A-F0-9]{32}$/);

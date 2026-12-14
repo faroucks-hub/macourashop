@@ -14,6 +14,16 @@ const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status
 const str=(x,min=1,max=200)=>{if(typeof x!=='string'||x.trim().length<min||x.trim().length>max)fail('Champ invalide ou incomplet.');return x.trim()};
 const num=(x,max=100000000)=>{if(!Number.isSafeInteger(x)||x<0||x>max)fail('Montant ou quantité invalide.');return x};
 const q=(db,sql,...args)=>db.prepare(sql).bind(...args);
+const clientIp=req=>{
+ const value=req.headers.get('x-vercel-forwarded-for')||req.headers.get('x-forwarded-for')||req.headers.get('cf-connecting-ip')||'';
+ return value.split(',')[0].trim().slice(0,100)||'unknown';
+};
+async function enforceRateLimit(db,scope,identity,max,windowMs){
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(scope+':'+identity));
+ const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+ const window=Math.floor(Date.now()/windowMs),row=await q(db,'INSERT INTO tracking_limits(id,window,attempts) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN attempts+1 ELSE 1 END,window=excluded.window RETURNING attempts',hash,window).first();
+ if(row.attempts>max)fail('Trop de tentatives. Réessayez plus tard.',429);
+}
 async function json(req){if(!req.headers.get('content-type')?.includes('application/json'))fail('Format attendu : JSON.',415);const raw=await req.text();if(raw.length>100000)fail('Requête trop volumineuse.',413);try{return JSON.parse(raw)}catch{fail('Données illisibles.')}}
 function reply(data,status=200){return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}})}
 function storedImages(p){const images=JSON.parse(p.images||'[]');return images.length?images:p.image?[p.image]:[]}
@@ -115,12 +125,11 @@ async function stockData(db){
  const movements=(await q(db,`SELECT m.*,p.name,v.size,v.color FROM inventory_movements m JOIN variants v ON v.id=m.variant_id JOIN products p ON p.id=v.product_id ORDER BY m.created DESC LIMIT 500`).all()).results;
  return {rows:rows.map(r=>({...r,physical:r.available+r.reserved+r.unusable})),movements};
 }
-export async function handleApi(req,env){
+export async function handleApi(req,env,identityProvider=customerIdentity){
  const url=new URL(req.url),path=url.pathname,db=env.DB;
- const platformUser=req.headers.get('oai-authenticated-user-id');
- const customer=await customerIdentity(req,env);
- const user=customer?.id||platformUser;
- const email=req.headers.get('oai-authenticated-user-email')||customer?.email||'';
+ const customer=await identityProvider(req,env);
+ const user=customer?.id||null;
+ const email=customer?.email||'';
  const admin=!!user&&!!env.ADMIN_EMAIL&&email.toLowerCase()===env.ADMIN_EMAIL.trim().toLowerCase();
  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('origin')!==requestOrigin(req,env))fail('Origine refusée.',403);
  if(path.startsWith('/api/admin/')&&!admin)fail('Accès réservé à l’administrateur.',403);
@@ -133,7 +142,7 @@ export async function handleApi(req,env){
   return reply(path.endsWith('/report')?activityReport(rows,f):{orders:rows,filters:f});
  }
  if(path==='/api/tracking'&&req.method==='POST'){
-  const b=await json(req),identity=user||req.headers.get('cf-connecting-ip')||'anonymous',minute=Math.floor(Date.now()/60000);
+  const b=await json(req),identity=user||clientIp(req),minute=Math.floor(Date.now()/60000);
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity)))).map(n=>n.toString(16).padStart(2,'0')).join('');
   const limit=await q(db,'INSERT INTO tracking_limits(id,window,attempts) VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN attempts+1 ELSE 1 END,window=excluded.window RETURNING attempts',hash,minute).first();
   if(limit.attempts>12)fail('Trop de tentatives. Réessayez dans une minute.',429);
@@ -197,7 +206,7 @@ export async function handleApi(req,env){
  }
  if(path==='/api/admin/social-order'&&req.method==='POST'){
   const b=await json(req),source=str(b.source);if(!SOCIAL_SOURCES[source])fail('Origine de commande invalide.');
-  const key=str(b.key,10,100),owner='admin-social:'+platformUser,duplicate=await q(db,'SELECT id FROM orders WHERE user_id=? AND request_key=?',owner,key).first();if(duplicate)return reply(await orderDetail(db,duplicate.id,true));
+  const key=str(b.key,10,100),owner='admin-social:'+user,duplicate=await q(db,'SELECT id FROM orders WHERE user_id=? AND request_key=?',owner,key).first();if(duplicate)return reply(await orderDetail(db,duplicate.id,true));
   const customerName=str(b.customer,2,100),phone=str(b.phone,6,30);if(!/^[+\d\s().-]+$/.test(phone)||phone.replace(/\D/g,'').length<6)fail('Numéro de téléphone invalide.');
   if(!Array.isArray(b.items)||!b.items.length||b.items.length>30)fail('Ajoutez au moins un article.');
   const cfg=await configuration(db),zone=cfg.zones.find(z=>z.id===b.zone&&z.enabled&&z.confirmed!==false);if(!zone)fail('Sélectionnez une zone de livraison vérifiée et active.');
@@ -312,6 +321,8 @@ export async function handleApi(req,env){
   details.confirmationMessage=rules.confirmationMessage;if(paymentTest){details.paymentTest=true;details.paymentMethod=b.payment}
   const selected=[],seen=new Set();for(const line of b.items){str(line.id);if(seen.has(line.id))fail('Variante répétée.');seen.add(line.id);num(line.qty,20);if(line.qty<1)fail('Quantité invalide.');const p=await q(db,'SELECT v.*,p.name,p.category,p.eur,p.xof,p.active,p.demo,p.revision,p.merchandising,p.costs FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=?',line.id).first();if(!p||!p.active||p.stock<line.qty)fail('Stock insuffisant : actualisez le panier.',409);if(p.demo&&!admin)fail('Les articles de démonstration ne sont pas à vendre.');selected.push({...p,qty:line.qty,price:effectivePrice(p,zone.currency)})}
   const quote=promotionQuote(selected,cfg,zone.currency,zone.fee,zone.country),subtotal=quote.subtotal,total=quote.total;if(quote.savings)details.pricing={regularSubtotal:quote.regularSubtotal,productDiscount:quote.productDiscount,shippingBase:quote.shippingBase,shippingDiscount:quote.shippingDiscount,applied:quote.applied.map(x=>({id:x.id,title:x.title,discount:x.discount}))};if(subtotal<(zone.currency==='EUR'?rules.minimumEUR:rules.minimumXOF))fail('Le minimum de commande hors livraison n’est pas atteint.');if(b.total!==total||b.currency!==zone.currency)fail('Le prix ou la livraison a changé. Actualisez avant de confirmer.',409);
+  await enforceRateLimit(db,'order-ip',clientIp(req),5,15*60*1000);
+  await enforceRateLimit(db,'order-owner',owner,5,15*60*1000);
   const id='MC-'+crypto.randomUUID().toUpperCase(),created=new Date().toISOString(),demo=selected.some(p=>p.demo)||paymentTest?1:0;const statements=[q(db,'INSERT INTO orders(id,user_id,request_key,customer,phone,address,country,zone,currency,subtotal,shipping,total,demo,created,details,status,payment,paid,tracking_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,owner,key,customer,phone,address,zone.country,zone.name,zone.currency,subtotal,quote.shipping,total,demo,created,JSON.stringify(details),details.deliveryMode==='whatsapp'?'Adresse à confirmer':'Nouvelle',b.payment,paymentTest?1:0,crypto.randomUUID().replace(/-/g,'').toUpperCase())];
   statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),id,details.deliveryMode==='whatsapp'?'Adresse à confirmer':'Nouvelle','Commande enregistrée',created));
   for(const p of selected){if(!demo)statements.push(q(db,'UPDATE variants SET stock=stock-? WHERE id=?',p.qty,p.id));statements.push(q(db,'INSERT INTO order_lines(id,order_id,variant_id,name,size,color,quantity,price,costs) VALUES(?,?,?,?,?,?,?,?,?)',crypto.randomUUID(),id,p.id,p.name,p.size,p.color,p.qty,p.price,JSON.stringify(parseCosts(p.costs)[zone.currency]||{})))}

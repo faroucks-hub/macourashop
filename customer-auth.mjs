@@ -35,8 +35,12 @@ async function renewableSession(req,env){
 }
 function emailValue(b){const email=String(b.email||'').trim().toLowerCase();if(email.length>254||!/^\S+@\S+\.\S+$/.test(email))throw authError('Indiquez une adresse e-mail valide.');return email}
 function passwordValue(b){if(typeof b.password!=='string'||b.password.length<8||b.password.length>20)throw authError('Utilisez un mot de passe de 8 à 20 caractères.');return b.password}
+function authClientIp(req){
+ const value=req.headers.get('x-vercel-forwarded-for')||req.headers.get('x-forwarded-for')||req.headers.get('cf-connecting-ip')||'';
+ return value.split(',')[0].trim().slice(0,100)||'unknown';
+}
 async function throttle(req,env,action,email){
- const ip=req.headers.get('cf-connecting-ip')||'unknown';
+ const ip=authClientIp(req);
  try{
   for(const [value,max] of [[ip,30],[email||ip,6]]){
    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('auth:'+action+':'+value)))).map(v=>v.toString(16).padStart(2,'0')).join('');
