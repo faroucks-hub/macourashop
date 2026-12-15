@@ -3,7 +3,8 @@ export const ORDER_TRANSITIONS={
  'Nouvelle':['Validée','Rejetée','Annulée'],
  'Validée':['Préparation','Rejetée','Annulée'],
  'Préparation':['Expédiée','Rejetée','Annulée'],
- 'Expédiée':['En livraison','Livrée'],
+ 'Expédiée':['En acheminement','En livraison','Livrée'],
+ 'En acheminement':['En livraison','Livrée'],
  'En livraison':['Livrée'],
  'Livrée':[], 'Rejetée':[], 'Annulée':[]
 };
