@@ -263,3 +263,6 @@ button,a,summary,input,select,textarea{touch-action:manipulation}
 }
 .admin-login-shell{min-height:calc(100vh - 190px);display:grid;place-items:center;padding:30px}.admin-login-card{width:min(470px,100%);background:#fff;border:1px solid var(--line);box-shadow:var(--shadow);padding:38px}.admin-login-card h2{font:38px/1.1 Georgia;margin:8px 0 12px}.admin-login-card .settings-form{margin:28px 0 18px}.admin-login-card .primary{width:100%}.admin-login-actions{display:flex;justify-content:space-between;gap:18px;align-items:center}.admin-login-card [role=status]{min-height:22px}
 @media(max-width:600px){.admin-login-shell{padding:16px}.admin-login-card{padding:26px 20px}.admin-login-actions{align-items:flex-start;flex-direction:column}}
+
+/* Parcours d'achat : contenu et total en colonnes, avertissement sous l'ensemble. */
+#bagContent>.payment-security-notice{width:100%;margin-top:24px;clear:both}
