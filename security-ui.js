@@ -19,7 +19,18 @@
   return el;
  }
  function modeFor(root){const t=(root.textContent||'').toLowerCase();return /paiement à la livraison|à régler à la livraison|cash on delivery/.test(t)?'cod':'general'}
- function install(root){if(!root||root.querySelector('.'+NOTICE_CLASS))return;const text=(root.textContent||'').trim();if(!text)return;const paymentContext=/paiement|commande|total|livraison|reçu|suivi|confirmer|checkout|régler|encaiss/.test(text.toLowerCase());if(!paymentContext)return;const n=notice(modeFor(root));const action=root.querySelector('button.primary,[type="submit"],.order-success,.bag-summary,.checkout-card');if(action&&action.parentNode)action.parentNode.insertBefore(n,action);else root.appendChild(n)}
+ function install(root){
+  if(!root||root.querySelector('.'+NOTICE_CLASS))return;
+  const text=(root.textContent||'').trim();if(!text)return;
+  const paymentContext=/paiement|commande|total|livraison|reçu|suivi|confirmer|checkout|régler|encaiss/.test(text.toLowerCase());if(!paymentContext)return;
+  const n=notice(modeFor(root));
+  // Dans le parcours d'achat, l'avertissement appartient à toute la page :
+  // il ne doit jamais entrer dans la colonne du récapitulatif des prix.
+  const checkoutLayout=root.id==='bagContent'?root.querySelector('.bag-layout'):null;
+  if(checkoutLayout){checkoutLayout.insertAdjacentElement('afterend',n);return}
+  const action=root.querySelector('button.primary,[type="submit"],.order-success,.bag-summary,.checkout-card');
+  if(action&&action.parentNode)action.parentNode.insertBefore(n,action);else root.appendChild(n)
+ }
  function scan(){if(location.pathname==='/admin')return;for(const id of targets)install(document.getElementById(id))}
  ensureStyle();
  document.addEventListener('DOMContentLoaded',()=>{scan();const observer=new MutationObserver(()=>scan());observer.observe(document.body,{childList:true,subtree:true});window.addEventListener('hashchange',()=>setTimeout(scan,0))});
