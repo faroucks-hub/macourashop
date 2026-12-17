@@ -157,7 +157,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   if(b.returnRequest)return reply(await requestReturn(db,o,b.returnRequest));
   if(b.receiptType==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
   o.document_type=b.receiptType==='final'?'final':'order';
-  return reply({document_type:o.document_type,id:o.id,created:o.created,customer:o.customer,phone:o.phone,country:o.country,zone:o.zone,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,status:o.status,paid:o.paid,demo:o.demo,payment:o.payment,tracking_code:o.tracking_code,details:{city:o.details.city,neighborhood:o.details.neighborhood,returnRequest:o.details.returnRequest},lines:o.lines,events:o.events,reminder:o.reminder,cancellation:o.cancellation,returnPolicy:o.returnPolicy});
+  return reply({document_type:o.document_type,document_audience:'customer',id:o.id,created:o.created,customer:o.customer,phone:o.phone,country:o.country,zone:o.zone,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,status:o.status,paid:o.paid,demo:o.demo,payment:o.payment,tracking_code:o.tracking_code,details:{city:o.details.city,neighborhood:o.details.neighborhood,returnRequest:o.details.returnRequest},lines:o.lines,events:o.events,reminder:o.reminder,cancellation:o.cancellation,returnPolicy:o.returnPolicy});
  }
  if(path.endsWith('/cancel')&&path.startsWith('/api/order/')&&req.method==='POST'){
   if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await cancelByCustomer(db,o));
@@ -172,7 +172,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   if(!user)fail('Connexion requise.',401);const id=path.split('/')[3],o=await orderDetail(db,id);if(!o||(!admin&&o.user_id!==user))fail('Commande introuvable.',404);
   const b=await json(req);if(b.type==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
   if(!o.tracking_code)await q(db,'UPDATE orders SET tracking_code=? WHERE id=? AND tracking_code IS NULL',crypto.randomUUID().replace(/-/g,'').toUpperCase(),id).run();
-  return reply({...await orderDetail(db,id),document_type:b.type==='final'?'final':'order'});
+  return reply({...await orderDetail(db,id),document_type:b.type==='final'?'final':'order',document_audience:admin?'internal':'customer'});
  }
  if(path==='/api/admin/finances'&&req.method==='GET'){
   const from=url.searchParams.get('from')||'0000-01-01',to=url.searchParams.get('to')||'9999-12-31';
