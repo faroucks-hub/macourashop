@@ -2,7 +2,7 @@ export const ORDER_TRANSITIONS={
  'Adresse à confirmer':['Nouvelle','Validée','Rejetée','Annulée'],
  'Nouvelle':['Validée','Rejetée','Annulée'],
  'Validée':['Préparation','Rejetée','Annulée'],
- 'Préparation':['Expédiée','Rejetée','Annulée'],
+ 'Préparation':['En acheminement','Expédiée','Rejetée','Annulée'],
  'Expédiée':['En acheminement','En livraison','Livrée'],
  'En acheminement':['En livraison','Livrée'],
  'En livraison':['Livrée'],
