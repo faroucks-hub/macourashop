@@ -1,6 +1,6 @@
 import {jsPDF} from 'jspdf';
 import ExcelJS from 'exceljs';
-import {receiptFonts} from './receipt.mjs';
+import {drawDocumentLogo,receiptFonts} from './receipt.mjs';
 
 const clean=value=>String(value??'').replace(/[\u2010-\u2015]/g,'-').replace(/[\u202f\u00a0]/g,' ').replace(/[\u2018\u2019]/g,"'");
 const amount=(n,c)=>n==null?'À renseigner':new Intl.NumberFormat('fr-FR',{minimumFractionDigits:c==='EUR'?2:0,maximumFractionDigits:c==='EUR'?2:0}).format(n/(c==='EUR'?100:1))+' '+c;
@@ -14,7 +14,9 @@ export function activityPDF(report,fonts){
  for(const [currency,s] of Object.entries(report.summaries)){
   if(page++)doc.addPage();let y=24;
   const text=(value,size=10,bold=false)=>{doc.setFont('Report',bold?'bold':'normal');doc.setFontSize(size);const lines=doc.splitTextToSize(clean(value),170);doc.text(lines,20,y);y+=lines.length*size*.45+4};
-  doc.setTextColor(104,31,61);text('MACOURASHOP',21,true);doc.setTextColor(35,30,32);text('Rapport des commandes - '+currency,15,true);
+  if(fonts.logo){drawDocumentLogo(doc,fonts.logo,20,10);y=34}
+  else{doc.setTextColor(104,31,61);text('MACOURASHOP',21,true)}
+  doc.setTextColor(35,30,32);text('Rapport des commandes - '+currency,15,true);
   text('Édité le '+new Date(report.generatedAt).toLocaleString('fr-FR',{timeZone:'UTC'})+' UTC',9);
   text(filterDescription(report.filters),9);
   text('Commandes de test exclues. Statuts actuels des commandes créées sur la période (UTC).',9);

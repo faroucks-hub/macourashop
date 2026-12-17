@@ -1,6 +1,11 @@
 import {jsPDF} from 'jspdf';
 import qrcode from 'qrcode-generator';
 
+export function drawDocumentLogo(doc,logo,x,y,maxWidth=42,maxHeight=16){
+ const {width,height}=doc.getImageProperties(logo);
+ const scale=Math.min(maxWidth/width,maxHeight/height);
+ doc.addImage(logo,'PNG',x,y+(maxHeight-height*scale)/2,width*scale,height*scale,'brand','FAST');
+}
 export function receiptPDF(order,fonts){
  if(order.document_type==='final'&&(order.status!=='Livrée'||!order.paid))throw new Error('Reçu final indisponible avant livraison et paiement.');
  if(!order.tracking_code)throw new Error('Code de suivi absent.');
@@ -24,9 +29,7 @@ export function receiptPDF(order,fonts){
  const header=()=>{
   if(pageNumber)doc.addPage();pageNumber++;
   if(fonts.logo){
-   const width=36,scale=width/1440,height=488*scale;
-   doc.saveGraphicsState();doc.rect(18,11,width,height);doc.clip();doc.discardPath();
-   doc.addImage(fonts.logo,'PNG',18-64*scale,11-232*scale,1536*scale,1024*scale,'brand','FAST');doc.restoreGraphicsState();
+   drawDocumentLogo(doc,fonts.logo,18,10);
   }else{style(16,true);doc.text('MACOURASHOP',18,23)}
   style(8,true,[104,31,61]);doc.text(customerDocument?'VOTRE COMMANDE':(final?'PAIEMENT CONFIRMÉ':'GESTION DE COMMANDE'),192,17,{align:'right'});
   style(8,false,[100,92,95]);doc.text(customerDocument?'MacouraShop - France & Afrique':'Document opérationnel',192,23,{align:'right'});
