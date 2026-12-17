@@ -24,7 +24,7 @@ export function receiptPDF(order,fonts){
  const header=()=>{
   if(pageNumber)doc.addPage();pageNumber++;
   if(fonts.logo){
-   const width=48,scale=width/1440,height=488*scale;
+   const width=36,scale=width/1440,height=488*scale;
    doc.saveGraphicsState();doc.rect(18,11,width,height);doc.clip();doc.discardPath();
    doc.addImage(fonts.logo,'PNG',18-64*scale,11-232*scale,1536*scale,1024*scale,'brand','FAST');doc.restoreGraphicsState();
   }else{style(16,true);doc.text('MACOURASHOP',18,23)}
