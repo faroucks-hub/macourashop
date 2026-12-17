@@ -1,10 +1,10 @@
 export const CHECKOUT_DEFAULTS={enabled:true,addressEnabled:true,whatsappContactEnabled:true,emailRequired:false,minimumEUR:0,minimumXOF:0,confirmationMessage:''};
 export const PAYMENT_DEFAULTS={cod:true,testMode:false,franceCard:false,paypal:false,ciCard:false,wave:false,orangeMoney:false};
-export const PAYMENT_LABELS={cod:'Paiement à la livraison',card:'Carte bancaire',paypal:'PayPal',wave:'Wave',orange_money:'Orange Money',cash:'Espèces',transfer:'Virement bancaire',manual:'Autre paiement manuel'};
+export const PAYMENT_LABELS={cod:'Paiement après validation',card:'Carte bancaire',paypal:'PayPal',wave:'Wave',orange_money:'Orange Money',cash:'Espèces',transfer:'Virement bancaire',manual:'Autre paiement manuel'};
 export function paymentMethods(country,settings={},zone={}){
  // Release policy: saved legacy flags must never enable an unconnected provider.
  return ['FR','CI'].includes(country)&&settings.cod!==false&&zone.cod===true
-  ?[{id:'cod',label:PAYMENT_LABELS.cod,detail:'Réglez lors de la réception',online:false,test:false}]:[];
+  ?[{id:'cod',label:PAYMENT_LABELS.cod,detail:'Aucun paiement maintenant. Les instructions officielles seront communiquées après validation.',online:false,test:false}]:[];
 }
 export function checkoutRules(settings){return {...CHECKOUT_DEFAULTS,...settings.checkout}}
 export function contactDetails(b,country,rules){
