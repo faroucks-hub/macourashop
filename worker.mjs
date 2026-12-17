@@ -155,9 +155,10 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   if(b.remind===true)return reply(await requestReminder(db,o));
   if(b.cancel===true)return reply(await cancelByCustomer(db,o));
   if(b.returnRequest)return reply(await requestReturn(db,o,b.returnRequest));
+  if(b.receiptType&&['Nouvelle','Adresse à confirmer'].includes(o.status))fail('Le bon de commande sera disponible après validation.',409);
   if(b.receiptType==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
   o.document_type=b.receiptType==='final'?'final':'order';
-  return reply({document_type:o.document_type,document_audience:'customer',id:o.id,created:o.created,customer:o.customer,phone:o.phone,country:o.country,zone:o.zone,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,status:o.status,paid:o.paid,demo:o.demo,payment:o.payment,tracking_code:o.tracking_code,details:{city:o.details.city,neighborhood:o.details.neighborhood,returnRequest:o.details.returnRequest},lines:o.lines,events:o.events,reminder:o.reminder,cancellation:o.cancellation,returnPolicy:o.returnPolicy});
+  return reply({document_type:o.document_type,document_audience:'customer',id:o.id,created:o.created,customer:o.customer,phone:o.phone,country:o.country,zone:o.zone,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,status:o.status,paid:o.paid,demo:o.demo,payment:o.payment,tracking_code:o.tracking_code,details:{city:o.details.city,neighborhood:o.details.neighborhood,returnRequest:o.details.returnRequest,paymentPrerequisiteVerified:!!o.details.paymentPrerequisiteVerified},lines:o.lines,events:o.events,reminder:o.reminder,cancellation:o.cancellation,returnPolicy:o.returnPolicy});
  }
  if(path.endsWith('/cancel')&&path.startsWith('/api/order/')&&req.method==='POST'){
   if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await cancelByCustomer(db,o));
@@ -170,7 +171,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
  }
  if(path.endsWith('/receipt')&&path.startsWith('/api/order/')&&req.method==='POST'){
   if(!user)fail('Connexion requise.',401);const id=path.split('/')[3],o=await orderDetail(db,id);if(!o||(!admin&&o.user_id!==user))fail('Commande introuvable.',404);
-  const b=await json(req);if(b.type==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
+  const b=await json(req);if(!admin&&['Nouvelle','Adresse à confirmer'].includes(o.status))fail('Le bon de commande sera disponible après validation.',409);if(b.type==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
   if(!o.tracking_code)await q(db,'UPDATE orders SET tracking_code=? WHERE id=? AND tracking_code IS NULL',crypto.randomUUID().replace(/-/g,'').toUpperCase(),id).run();
   return reply({...await orderDetail(db,id),document_type:b.type==='final'?'final':'order',document_audience:admin?'internal':'customer'});
  }
@@ -343,6 +344,12 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   if(b.expectedRevision!==undefined&&b.expectedRevision!==old.revision)fail('Commande modifiée : rechargez avant de sauvegarder.',409);
   const deliveryCost=b.delivery_cost===undefined?old.delivery_cost:b.delivery_cost;if(deliveryCost!==null)num(deliveryCost);if(old.delivery_cost!=null&&deliveryCost!==old.delivery_cost){if(!correctionReason)fail('Utilisez « Corriger une saisie » et indiquez le motif.');corrections.push({field:'delivery',from:old.delivery_cost,to:deliveryCost});}
   let address=old.address,details=old.details;
+  if(b.paymentPrerequisiteVerified!==undefined&&typeof b.paymentPrerequisiteVerified!=='boolean')fail('État du paiement préalable invalide.');
+  const prerequisite=b.paymentPrerequisiteVerified===undefined?!!details.paymentPrerequisiteVerified:b.paymentPrerequisiteVerified===true;
+  const prerequisiteChanged=prerequisite!==!!details.paymentPrerequisiteVerified;
+  if(prerequisiteChanged)details={...details,paymentPrerequisiteVerified:prerequisite,paymentPrerequisiteVerifiedAt:prerequisite?new Date().toISOString():null};
+  if(paid&&!prerequisite)details={...details,paymentPrerequisiteVerified:true,paymentPrerequisiteVerifiedAt:details.paymentPrerequisiteVerifiedAt||new Date().toISOString()};
+  if(['Expédiée','En acheminement','En livraison','Livrée'].includes(b.status)&&!paid&&!prerequisite)fail('Vérifiez le paiement préalable avant la mise en livraison.');
   if(old.status==='Adresse à confirmer'&&['Nouvelle','Validée'].includes(b.status)){address=str(b.address,8,500);const postalCode=str(b.postalCode||'',old.country==='FR'?5:0,20);if(old.country==='FR'&&!/^\d{5}$/.test(postalCode))fail('Code postal français requis.');details={...details,postalCode,addressConfirmedAt:new Date().toISOString()};}
   if(b.status==='Adresse à confirmer'&&paid)fail('Confirmez la livraison avant de marquer le paiement encaissé.');
   const trackingChanged=note||deliveryLocation!==String(details.deliveryLocation||'')||estimatedDelivery!==String(details.estimatedDelivery||'')||courierName!==String(details.courierName||'');
@@ -358,7 +365,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   }
   if(correctionReason){if(!corrections.length)fail('Aucune valeur n’a été modifiée.');details={...details,internalCostCorrections:[...(details.internalCostCorrections||[]),{created:new Date().toISOString(),reason:correctionReason,changes:corrections}]};statements.push(q(db,'UPDATE orders SET details=? WHERE id=?',JSON.stringify(details),old.id));}
   if(cancelledOrder({status:b.status})&&!cancelledOrder(old)){for(const l of old.lines)statements.push(q(db,'UPDATE variants SET stock=stock+? WHERE id=?',l.quantity,l.variant_id));statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',old.id))}
-  if(b.status!==old.status||paid!==old.paid||trackingChanged||(b.lineCosts!==undefined&&!correctionReason))statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),old.id,b.status,note||([deliveryLocation&&('Zone : '+deliveryLocation),estimatedDelivery&&('Estimation : '+estimatedDelivery)].filter(Boolean).join(' · '))||(b.status!==old.status?TRACKING_MESSAGES[b.status]:'')||(b.lineCosts!==undefined?'Coûts internes manquants complétés':paid!==old.paid?'État du paiement mis à jour':'Suivi mis à jour'),new Date().toISOString()));
+  if(b.status!==old.status||paid!==old.paid||prerequisiteChanged||trackingChanged||(b.lineCosts!==undefined&&!correctionReason))statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),old.id,b.status,note||([deliveryLocation&&('Zone : '+deliveryLocation),estimatedDelivery&&('Estimation : '+estimatedDelivery)].filter(Boolean).join(' · '))||(b.status!==old.status?TRACKING_MESSAGES[b.status]:'')||(b.lineCosts!==undefined?'Coûts internes manquants complétés':paid!==old.paid?'État du paiement intégral mis à jour':prerequisiteChanged?'Paiement préalable '+(prerequisite?'vérifié':'retiré'):'Suivi mis à jour'),new Date().toISOString()));
   try{await db.batch(statements)}catch{fail('Commande modifiée simultanément. Rechargez.',409)}return reply({ok:true});
  }
  if(path==='/api/admin/return'&&req.method==='PATCH'){
