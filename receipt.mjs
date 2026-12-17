@@ -8,24 +8,88 @@ export function receiptPDF(order,fonts){
  const doc=new jsPDF({unit:'mm',format:'a4'});
  doc.addFileToVFS('Receipt.ttf',fonts.regular);doc.addFont('Receipt.ttf','Receipt','normal');
  doc.addFileToVFS('ReceiptBold.ttf',fonts.bold);doc.addFont('ReceiptBold.ttf','Receipt','bold');
- doc.setProperties({title:'MacouraShop — '+order.id,author:'MacouraShop',subject:'Document de commande'});
- const code=order.tracking_code,link='https://macourashop.faroucks.chatgpt.site/#suivi?code='+encodeURIComponent(code);
+ doc.setProperties({title:'MacouraShop - '+order.id,author:'MacouraShop',subject:'Fiche de commande'});
  const clean=value=>String(value??'').replace(/[\u2010-\u2015]/g,'-').replace(/[\u202f\u00a0]/g,' ').replace(/[\u2018\u2019]/g,"'");
- const money=n=>clean(new Intl.NumberFormat('fr-FR',{minimumFractionDigits:order.currency==='EUR'?2:0,maximumFractionDigits:order.currency==='EUR'?2:0}).format(order.currency==='EUR'?n/100:n)+' '+order.currency);
- const date=v=>new Date(v).toLocaleString('fr-FR',{timeZone:'UTC'})+' UTC';
- const title=order.document_type==='final'?'Reçu final':order.document_type==='order'?'Bon de commande':'Reçu de commande';
- let y;
- const style=(size=10,bold=false)=>{doc.setFont('Receipt',bold?'bold':'normal');doc.setFontSize(size);doc.setTextColor(35,30,32)};
- const page=()=>{if(y!==undefined)doc.addPage();if(fonts.logo){const scale=66/1440;doc.saveGraphicsState();doc.rect(20,13,66,488*scale);doc.clip();doc.discardPath();doc.addImage(fonts.logo,'PNG',20-64*scale,13-232*scale,1536*scale,1024*scale,'brand','FAST');doc.restoreGraphicsState()}else{style(20,true);doc.text('MACOURASHOP',20,29)}style(9);doc.text('DOCUMENT DE COMMANDE',190,23,{align:'right'});doc.setDrawColor(185,143,54);doc.setLineWidth(.4);doc.line(20,39,190,39);y=49;style(18,true);doc.text(title,20,y);y+=7;style(9);doc.text(clean('Référence : '+order.id),20,y);y+=7};
- const ensure=h=>{if(y+h>274)page()};
- const paragraph=(text,size=10,bold=false)=>{style(size,bold);const rows=doc.splitTextToSize(clean(text),170);for(const line of rows){ensure(size*.46);style(size,bold);doc.text(line,20,y);y+=size*.46}y+=2};
- page();paragraph('Créée le '+date(order.created),9);y+=2;paragraph(order.customer,11,true);paragraph('Téléphone : '+order.phone,9);if(order.details?.whatsappContact)paragraph('WhatsApp : '+order.details.whatsappContact,9);paragraph([order.details?.city,order.details?.neighborhood,order.zone,order.country].filter(Boolean).join(' / '),9);if(order.address)paragraph('Adresse : '+order.address+' '+(order.details?.postalCode||''),9);y+=2;paragraph('Statut : '+order.status,10,true);paragraph(order.paid?'Paiement : encaissé (déclaré par le gérant)':'Paiement : non encaissé — à régler à la livraison',9);if(order.document_type==='final'){const delivery=order.events?.find(e=>e.status==='Livrée');if(delivery)paragraph('Livrée le '+date(delivery.created),9);paragraph('Montant encaissé : '+money(order.total),9,true)}y+=5;
- const tableHeader=()=>{doc.setFillColor(246,243,238);doc.rect(20,y-5,170,10,'F');style(9,true);doc.text('Article / variante',23,y+1);doc.text('Qté',114,y+1,{align:'right'});doc.text('Prix unitaire',152,y+1,{align:'right'});doc.text('Total',187,y+1,{align:'right'});y+=12};
- ensure(28);tableHeader();for(const l of order.lines){style(10);const name=doc.splitTextToSize(clean(l.name),80);style(9);const variant=doc.splitTextToSize(clean([l.size,l.color].filter(Boolean).join(' / ')),80);const rows=[...name.map(text=>({text,size:10})),...variant.map(text=>({text,size:9}))];let first=true;while(rows.length){const needed=Math.min(rows.length*5+7,190);if(y+needed>268){page();y+=4;tableHeader()}const count=Math.max(1,Math.floor((268-y-7)/5)),chunk=rows.splice(0,count),top=y;for(const row of chunk){style(row.size);doc.text(row.text,23,y);y+=5}if(first){style(9);doc.text(String(l.quantity),114,top,{align:'right'});doc.text(money(l.price),152,top,{align:'right'});doc.text(money(l.price*l.quantity),187,top,{align:'right'});first=false}y+=3;doc.setDrawColor(230,226,222);doc.setLineWidth(.2);doc.line(20,y,190,y);y+=4}}
- ensure(33);y+=3;const total=(label,value,bold=false)=>{style(bold?12:10,bold);doc.text(label,105,y);doc.text(money(value),187,y,{align:'right'});y+=bold?9:7};const pricing=order.details?.pricing||{};if(pricing.productDiscount){total('Articles avant offres',pricing.regularSubtotal);total('Réductions',-pricing.productDiscount)}total('Sous-total articles',order.subtotal);if(pricing.shippingDiscount){total('Livraison avant offre',pricing.shippingBase);total('Offre livraison',-pricing.shippingDiscount)}total('Livraison',order.shipping);total('Total',order.total,true);
- ensure(49);y+=5;doc.setFillColor(250,244,238);doc.setDrawColor(184,138,82);doc.rect(20,y,170,35,'FD');y+=7;style(10,true);doc.text('SÉCURITÉ DE VOTRE PAIEMENT',25,y);y+=6;style(8);const security=doc.splitTextToSize(clean(order.paid?'Ce document indique un paiement encaissé. Ne communiquez jamais votre mot de passe, code de vérification ou code confidentiel de suivi. Toute demande inhabituelle doit être vérifiée directement auprès de MacouraShop.':'Aucun paiement anticipé n’est requis si votre commande est à régler à la livraison. Ne payez jamais vers un numéro, compte ou lien différent des instructions officielles de votre commande. En cas de doute, ne payez pas et contactez MacouraShop.'),158);for(const line of security){doc.text(line,25,y);y+=4}y+=6;
- ensure(order.demo?76:69);style(11,true);doc.text('Suivre votre commande',70,y+5);style(8);doc.text('Code reçu : '+code,70,y+12);doc.text(doc.splitTextToSize('Scannez le QR code et renseignez le téléphone de la commande. Conservez votre code reçu confidentiel.',115),70,y+19);const qr=qrcode(0,'M');qr.addData(link);qr.make();const count=qr.getModuleCount(),cell=38/(count+8);doc.setFillColor(255,255,255);doc.rect(20,y,38,38,'F');doc.setFillColor(0,0,0);for(let row=0;row<count;row++)for(let col=0;col<count;col++)if(qr.isDark(row,col))doc.rect(20+(col+4)*cell,y+(row+4)*cell,cell,cell,'F');doc.link(20,y,38,38,{url:link});y+=44;paragraph('Document de commande, distinct d’une facture fiscale. Seule la mention « paiement encaissé » confirme un encaissement déclaré par le gérant.',8);if(order.demo)paragraph('DÉMONSTRATION — AUCUNE VENTE RÉELLE',10,true);for(let i=1;i<=doc.getNumberOfPages();i++){doc.setPage(i);style(8);doc.setTextColor(110);doc.text('MacouraShop',20,288);doc.text(i+' / '+doc.getNumberOfPages(),190,288,{align:'right'})}return doc;
+ const money=n=>clean(new Intl.NumberFormat('fr-FR',{minimumFractionDigits:order.currency==='EUR'?2:0,maximumFractionDigits:order.currency==='EUR'?2:0}).format(order.currency==='EUR'?n/100:n)+' '+(order.currency==='XOF'?'FCFA':order.currency));
+ const date=v=>new Date(v).toLocaleString('fr-FR',{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'}).replace(':',' h ')+' UTC';
+ const code=clean(order.tracking_code),link='https://macourashop.vercel.app/#suivi?code='+encodeURIComponent(code);
+ const shortRef=clean(order.id).split('-').slice(0,2).join('-');
+ const final=order.document_type==='final';
+ const title=final?'REÇU FINAL':'FICHE DE COMMANDE';
+ let y,pageNumber=0;
+ const style=(size=10,bold=false,color=[35,30,32])=>{doc.setFont('Receipt',bold?'bold':'normal');doc.setFontSize(size);doc.setTextColor(...color)};
+ const header=()=>{
+  if(pageNumber)doc.addPage();pageNumber++;
+  if(fonts.logo){
+   const width=48,scale=width/1440,height=488*scale;
+   doc.saveGraphicsState();doc.rect(18,11,width,height);doc.clip();doc.discardPath();
+   doc.addImage(fonts.logo,'PNG',18-64*scale,11-232*scale,1536*scale,1024*scale,'brand','FAST');doc.restoreGraphicsState();
+  }else{style(16,true);doc.text('MACOURASHOP',18,23)}
+  style(8,true,[104,31,61]);doc.text(final?'PAIEMENT CONFIRMÉ':'GESTION DE COMMANDE',192,17,{align:'right'});
+  style(8,false,[100,92,95]);doc.text('Document opérationnel',192,23,{align:'right'});
+  doc.setDrawColor(184,138,82);doc.setLineWidth(.45);doc.line(18,34,192,34);y=44;
+ };
+ const footer=()=>{
+  for(let i=1;i<=doc.getNumberOfPages();i++){
+   doc.setPage(i);doc.setDrawColor(225,219,215);doc.line(18,282,192,282);style(7,false,[110,102,105]);
+   doc.text(shortRef,18,288);doc.text(i+' / '+doc.getNumberOfPages(),192,288,{align:'right'});
+  }
+ };
+ const ensure=h=>{if(y+h>276){header();style(8,true,[104,31,61]);doc.text('SUITE DE LA COMMANDE '+shortRef,18,y);y+=10}};
+ const lines=(text,width,size=8)=>{style(size);return doc.splitTextToSize(clean(text||'-'),width)};
+ const card=(x,w,heading,rows)=>{
+  const prepared=rows.filter(Boolean).flatMap(row=>lines(row,w-10,8));
+  const h=Math.max(32,14+prepared.length*4.4);
+  doc.setFillColor(249,247,244);doc.setDrawColor(224,216,210);doc.roundedRect(x,y,w,h,2,2,'FD');
+  style(8,true,[104,31,61]);doc.text(heading,x+5,y+7);
+  let cy=y+14;for(const row of prepared){style(8);doc.text(row,x+5,cy);cy+=4.4}
+  return h;
+ };
+ const sectionTitle=text=>{style(8,true,[104,31,61]);doc.text(text,18,y);doc.setDrawColor(224,216,210);doc.line(18,y+3,192,y+3);y+=10};
+ const tableHeader=()=>{
+  doc.setFillColor(73,35,52);doc.rect(18,y,174,10,'F');style(8,true,[255,255,255]);
+  doc.text('ARTICLE / VARIANTE',22,y+6.5);doc.text('QTÉ',118,y+6.5,{align:'right'});doc.text('PRIX UNIT.',154,y+6.5,{align:'right'});doc.text('TOTAL',188,y+6.5,{align:'right'});y+=14;
+ };
+ header();
+ style(20,true);doc.text(title,18,y);style(8,true,[104,31,61]);doc.text(clean(order.status||'Nouvelle').toUpperCase(),192,y-1,{align:'right'});y+=8;
+ style(9,true);doc.text('Référence '+shortRef,18,y);style(8,false,[100,92,95]);doc.text('Créée le '+date(order.created),192,y,{align:'right'});y+=9;
+ const location=[...new Set([order.details?.neighborhood,order.details?.city,order.zone,order.country==='CI'?"Côte d'Ivoire":order.country==='FR'?'France':order.country].filter(Boolean))].join(' - ');
+ const clientRows=[clean(order.customer),order.phone?'Téléphone : '+clean(order.phone):'',order.details?.whatsappContact?'WhatsApp : '+clean(order.details.whatsappContact):''];
+ const deliveryRows=[location,order.address?'Adresse : '+clean(order.address):'Adresse : à confirmer',order.details?.postalCode?'Code postal : '+clean(order.details.postalCode):'',order.details?.note?'Note : '+clean(order.details.note):''];
+ const top=y,h1=card(18,84,'CLIENTE',clientRows);y=top;const h2=card(108,84,'LIVRAISON',deliveryRows);y=top+Math.max(h1,h2)+9;
+ sectionTitle('ARTICLES COMMANDÉS');tableHeader();
+ for(const item of order.lines){
+  const itemLines=[...lines(item.name,82,9),...lines([item.size,item.color].filter(Boolean).join(' / '),82,8)];
+  const rowHeight=Math.max(13,itemLines.length*4.7+4);ensure(rowHeight+14);if(y===54)tableHeader();
+  const topRow=y;let ty=y+1;for(let i=0;i<itemLines.length;i++){style(i?8:9,i===0);doc.text(itemLines[i],22,ty);ty+=4.7}
+  style(9);doc.text(String(item.quantity),118,topRow+1,{align:'right'});doc.text(money(item.price),154,topRow+1,{align:'right'});style(9,true);doc.text(money(item.price*item.quantity),188,topRow+1,{align:'right'});
+  y+=rowHeight;doc.setDrawColor(230,225,221);doc.line(18,y,192,y);y+=4;
+ }
+ const pricing=order.details?.pricing||{};
+ const totals=[];
+ if(pricing.productDiscount){totals.push(['Articles avant offres',pricing.regularSubtotal]);totals.push(['Réductions',-pricing.productDiscount])}
+ totals.push(['Sous-total articles',order.subtotal]);
+ if(pricing.shippingDiscount){totals.push(['Livraison avant offre',pricing.shippingBase]);totals.push(['Offre livraison',-pricing.shippingDiscount])}
+ totals.push(['Livraison',order.shipping]);totals.push([final?'Montant encaissé':'TOTAL À ENCAISSER',order.total,true]);
+ ensure(totals.length*6+11);y+=2;const boxY=y-2,boxH=totals.length*6+5;doc.setFillColor(249,247,244);doc.roundedRect(104,boxY,88,boxH,2,2,'F');
+ for(const [label,value,bold=false] of totals){style(bold?10:8,bold);doc.text(label,109,y+4);doc.text(money(value),187,y+4,{align:'right'});y+=6}y=Math.max(y,boxY+boxH)+9;
+ ensure(61);sectionTitle('SUIVI ET TRAITEMENT');
+ const followY=y;doc.setFillColor(249,247,244);doc.setDrawColor(224,216,210);doc.roundedRect(18,followY,174,43,2,2,'FD');
+ style(8,true,[104,31,61]);doc.text('ÉTAT ACTUEL',24,followY+8);style(10,true);doc.text(clean(order.status||'Nouvelle'),24,followY+15);
+ style(8);doc.text(order.paid?'Paiement encaissé':'Paiement non encaissé - à régler à la livraison',24,followY+22);
+ style(7,false,[100,92,95]);doc.text('Code confidentiel',24,followY+30);style(8,true);doc.text(code,24,followY+36);
+ const qr=qrcode(0,'M');qr.addData(link);qr.make();const count=qr.getModuleCount(),qrSize=31,cell=qrSize/(count+8),qx=156,qy=followY+6;
+ doc.setFillColor(255,255,255);doc.rect(qx,qy,qrSize,qrSize,'F');doc.setFillColor(0,0,0);
+ for(let row=0;row<count;row++)for(let col=0;col<count;col++)if(qr.isDark(row,col))doc.rect(qx+(col+4)*cell,qy+(row+4)*cell,cell,cell,'F');
+ doc.link(qx,qy,qrSize,qrSize,{url:link});style(7,true,[104,31,61]);doc.text('SCANNER POUR SUIVRE',qx+qrSize/2,followY+40,{align:'center'});
+ y=followY+49;ensure(28);doc.setFillColor(255,250,241);doc.setDrawColor(201,169,110);doc.roundedRect(18,y,174,22,2,2,'FD');
+ style(8,true,[104,31,61]);doc.text('SÉCURITÉ',23,y+7);style(7);const warning=order.paid?'Paiement déclaré encaissé. Ne partagez jamais votre code de suivi ou un code de vérification.':'Paiement à la livraison : aucun paiement anticipé n’est requis. Ne partagez jamais votre code de suivi.';
+ doc.text(doc.splitTextToSize(clean(warning),160),23,y+13);y+=26;
+ style(7,false,[100,92,95]);doc.text('Document interne de gestion - distinct d’une facture fiscale.',18,y);
+ if(order.demo){y+=6;style(9,true,[165,40,55]);doc.text('DÉMONSTRATION - AUCUNE VENTE RÉELLE',18,y)}
+ footer();return doc;
 }
+
 let fontsPromise;
 export async function receiptFonts(){fontsPromise||=Promise.all(['/assets/receipt-sans.ttf','/assets/receipt-sans-bold.ttf','/assets/macourashop-logo.png'].map(async url=>{const r=await fetch(url);if(!r.ok)throw new Error('Éléments du reçu indisponibles. Réessayez.');const data=new Uint8Array(await r.arrayBuffer());let raw='';for(let i=0;i<data.length;i+=8192)raw+=String.fromCharCode(...data.subarray(i,i+8192));return btoa(raw)})).then(([regular,bold,logo])=>({regular,bold,logo:'data:image/png;base64,'+logo})).catch(e=>{fontsPromise=null;throw e});return fontsPromise}
 export async function downloadReceipt(order){receiptPDF(order,await receiptFonts()).save('Macourashop-'+order.id+'.pdf')}
