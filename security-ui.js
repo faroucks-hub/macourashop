@@ -1,4 +1,21 @@
 (()=>{
+ const logout=document.getElementById('managerLogout');
+ if(logout)logout.addEventListener('click',async()=>{
+  if(logout.disabled)return;
+  logout.disabled=true;
+  const label=logout.textContent;
+  logout.textContent='Déconnexion…';
+  try{
+   const response=await fetch('/api/auth/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}',credentials:'same-origin'});
+   if(!response.ok)throw new Error('logout');
+   location.replace('/admin');
+  }catch{
+   logout.disabled=false;
+   logout.textContent=label;
+   const toast=document.getElementById('toast');
+   if(toast){toast.textContent='Déconnexion impossible. Réessayez.';toast.classList.add('show');setTimeout(()=>toast.classList.remove('show'),4500)}
+  }
+ });
  const STYLE_ID='macoura-payment-security-style';
  const NOTICE_CLASS='payment-security-notice';
  const targets=['bagContent','trackingContent','customerOrders','dialogContent','accountContent'];
@@ -12,18 +29,16 @@
  @media(max-width:560px){.${NOTICE_CLASS}{padding:15px 16px;margin:14px 0}.${NOTICE_CLASS}__head{font-size:13px}.${NOTICE_CLASS} p{font-size:11px}}
  `;
  function ensureStyle(){if(document.getElementById(STYLE_ID))return;const s=document.createElement('style');s.id=STYLE_ID;s.textContent=style;document.head.appendChild(s)}
- function notice(mode='general'){
-  const cod=mode==='cod';
+ function notice(){
   const el=document.createElement('aside');el.className=NOTICE_CLASS;el.setAttribute('role','note');el.setAttribute('aria-label','Sécurité de votre paiement');
-  el.innerHTML=`<div class="${NOTICE_CLASS}__head"><span class="${NOTICE_CLASS}__icon" aria-hidden="true">🔒</span><span>Sécurité de votre paiement</span></div>${cod?'<p><strong>Paiement à la livraison :</strong> aucun paiement anticipé n’est nécessaire pour cette commande.</p>':''}<p>Payez uniquement selon les instructions affichées sur votre commande MacouraShop. N’envoyez jamais d’argent vers un numéro, compte ou lien différent communiqué par un tiers.</p><p>MacouraShop ne vous demandera jamais votre mot de passe, un code de vérification ou votre code confidentiel de suivi.</p><p class="${NOTICE_CLASS}__stop">En cas de doute, ne payez pas. Vérifiez d’abord votre commande sur le site ou contactez MacouraShop par le canal officiel.</p>`;
+  el.innerHTML=`<div class="${NOTICE_CLASS}__head"><span class="${NOTICE_CLASS}__icon" aria-hidden="true">🔒</span><span>Sécurité de votre paiement</span></div><p>Payez uniquement selon les instructions affichées sur votre commande MacouraShop. N’envoyez jamais d’argent vers un numéro, compte ou lien différent communiqué par un tiers.</p><p>MacouraShop ne vous demandera jamais votre mot de passe, un code de vérification ou votre code confidentiel de suivi.</p><p class="${NOTICE_CLASS}__stop">En cas de doute, ne payez pas. Vérifiez d’abord votre commande sur le site ou contactez MacouraShop par le canal officiel.</p>`;
   return el;
  }
- function modeFor(root){const t=(root.textContent||'').toLowerCase();return /paiement à la livraison|à régler à la livraison|cash on delivery/.test(t)?'cod':'general'}
  function install(root){
   if(!root||root.querySelector('.'+NOTICE_CLASS))return;
   const text=(root.textContent||'').trim();if(!text)return;
   const paymentContext=/paiement|commande|total|livraison|reçu|suivi|confirmer|checkout|régler|encaiss/.test(text.toLowerCase());if(!paymentContext)return;
-  const n=notice(modeFor(root));
+  const n=notice();
   // Dans le parcours d'achat, l'avertissement appartient à toute la page :
   // il ne doit jamais entrer dans la colonne du récapitulatif des prix.
   const checkoutLayout=root.id==='bagContent'?root.querySelector('.bag-layout'):null;

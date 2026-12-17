@@ -210,7 +210,7 @@ function orderProgress(o){
 }
 function latestDeliveryUpdate(o){const list=o.details?.deliveryUpdates||[];return list.length?list[list.length-1]:null}
 function customerDeliverySummary(o){
- const update=latestDeliveryUpdate(o),stage=orderStageInfo(o),estimate=update?.estimatedDelivery||o.details?.estimatedDelivery||'',location=update?.location||o.details?.deliveryLocation||'';
+ const update=latestDeliveryUpdate(o),stage=orderStageInfo(o),estimate=o.status==='Livrée'?'':(update?.estimatedDelivery||o.details?.estimatedDelivery||''),location=update?.location||o.details?.deliveryLocation||'';
  return '<section class="delivery-status-card"><div><p class="eyebrow">SUIVI MIS À JOUR PAR MACOURASHOP</p><h3>'+esc(stage.label)+'</h3><p>'+esc(update?.message||stage.help)+'</p></div>'+(estimate?'<div class="delivery-estimate"><small>LIVRAISON ESTIMÉE</small><b>'+esc(estimate)+'</b></div>':'')+(location?'<p class="delivery-location"><b>Dernière localisation :</b> '+esc(location)+'</p>':'')+(update?.created?'<small>Dernière mise à jour le '+new Date(update.created).toLocaleString('fr-FR')+'</small>':'')+'</section>';
 }
 function reminderPanel(o,admin=false){
@@ -690,6 +690,7 @@ function renderAdminLogin(){
  $('#adminTitle').textContent='Connexion gérant';$('#adminTabs').innerHTML='';
  const root=$('#adminContent');root.innerHTML='<div class="admin-login-shell"><section class="admin-login-card"><p class="eyebrow">ESPACE PRIVÉ</p><h2>Connexion gérant</h2><p class="muted">Accès réservé à l’adresse e-mail autorisée pour administrer MacouraShop. Les comptes clients ne donnent aucun droit de gestion.</p><form id="adminLoginForm" class="settings-form"><label>Adresse e-mail<input name="email" type="email" autocomplete="username" maxlength="254" required></label><label>Mot de passe<input name="password" type="password" autocomplete="current-password" minlength="8" maxlength="20" required></label><label class="check-label"><input id="showAdminPassword" type="checkbox"> Afficher le mot de passe</label><button class="primary">Accéder à la gestion</button><p id="adminLoginMessage" class="form-error" role="status" aria-live="polite"></p></form><div class="admin-login-actions"><button id="adminRecover" class="text-link" type="button">Mot de passe oublié ?</button><a class="text-link" href="/#boutique">← Retour à la boutique</a></div></section></div>';
  const form=$('#adminLoginForm'),message=$('#adminLoginMessage');
+ if(new URLSearchParams(location.search).get('session')==='expired')message.textContent='Votre session gérant a expiré. Reconnectez-vous pour reprendre.';
  $('#showAdminPassword').onchange=e=>{form.elements.password.type=e.target.checked?'text':'password'};
  form.onsubmit=async e=>{e.preventDefault();const button=form.querySelector('button.primary');button.disabled=true;message.textContent='Connexion en cours…';try{const result=await api('/api/auth/login','POST',{email:form.elements.email.value,password:form.elements.password.value});if(!result.admin){await api('/api/auth/logout','POST',{});throw new Error('Ce compte n’est pas autorisé à gérer MacouraShop.')}location.replace('/admin#overview')}catch(err){message.textContent=err.message;button.disabled=false}};
  $('#adminRecover').onclick=async()=>{const email=form.elements.email.value.trim();if(!form.elements.email.checkValidity()){form.elements.email.reportValidity();return}message.textContent='';try{const result=await api('/api/auth/recover','POST',{email});message.className='muted';message.textContent=result.message}catch(err){message.className='form-error';message.textContent=err.message}};
@@ -755,6 +756,33 @@ window.addEventListener('beforeunload',e=>{if(recordDirty||recordBusy){e.prevent
 mountCollectionMenus();
 load().then(route).catch(e=>{$('#products').innerHTML=`<div class="empty-state"><h3>Chargement interrompu</h3><p>${esc(e.message)}</p><button id="retryLoad" class="primary">Réessayer</button></div>`;$('#retryLoad').onclick=()=>location.reload()});
 setInterval(pollOrderNotifications,30000);
+
+if(location.pathname==='/admin'){
+ let active=false,expires=0,busy=false,warning;
+ for(const event of ['pointerdown','keydown','input','scroll'])window.addEventListener(event,e=>{if(e.isTrusted)active=true},{passive:true,capture:true});
+ async function checkManagerSession(){
+  if(!state.admin||busy)return;
+  busy=true;
+  try{
+   await api('/api/auth/session');
+   const renew=active&&!document.hidden;
+   if(renew)active=false;
+   const response=await fetch('/api/admin/session',renew?{method:'POST',headers:{'content-type':'application/json'},body:'{}'}:{});
+   if(response.status===403){location.replace('/admin?session=expired');return}
+   if(response.ok)expires=(await response.json()).expires*1000;
+  }catch{}finally{busy=false}
+  if(expires&&Date.now()>=expires){location.replace('/admin?session=expired');return}
+  if(expires&&expires-Date.now()<=300000&&!document.hidden){
+   if(!warning){
+    warning=document.createElement('p');warning.className='notice';warning.setAttribute('role','status');
+    warning.textContent='Votre session gérant expire dans moins de 5 minutes. Enregistrez votre travail.';
+    $('#adminTitle')?.after(warning);
+   }
+  }else if(warning){warning.remove();warning=null}
+ }
+ setInterval(checkManagerSession,30000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkManagerSession()});
+}
 
 async function renderAccount(){
  const root=$('#accountContent'),mode=new URLSearchParams(location.hash.split('?')[1]||'').get('mode')||'login';

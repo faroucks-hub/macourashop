@@ -1,5 +1,36 @@
 const AUTH_COOKIE='__Host-macoura-client';
 const REFRESH_COOKIE='__Host-macoura-refresh';
+const ADMIN_COOKIE='__Host-macoura-manager';
+const IDLE=7200, MAX=28800;
+function sessionId(token){try{return JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).session_id||''}catch{return ''}}
+async function managerKey(env){
+ const secret=env.ADMIN_SESSION_SECRET||env.SUPABASE_SERVICE_ROLE_KEY;
+ if(!secret||secret.length<32)return null;
+ return crypto.subtle.importKey('raw',new TextEncoder().encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+}
+export async function managerSession(req,env,user){
+ const sid=sessionId(sessionToken(req)),parts=cookieValue(req,ADMIN_COOKIE).split('.');
+ if(!sid||parts.length!==3||!/^\d{1,12}$/.test(parts[0])||!/^\d{1,12}$/.test(parts[1])||!/^[a-f0-9]{64}$/.test(parts[2]))return null;
+ const [start,last,mac]=parts,now=Math.floor(Date.now()/1000),expires=Math.min(+start+MAX,+last+IDLE);
+ if(+start>+last||+last>now||expires<=now)return null;
+ const key=await managerKey(env);
+ if(!key||!await crypto.subtle.verify('HMAC',key,Uint8Array.from(mac.match(/../g),v=>parseInt(v,16)),new TextEncoder().encode(JSON.stringify([sid,user,start,last]))))return null;
+ return {start:+start,expires};
+}
+async function managerCookie(env,sid,user,start){
+ const now=Math.floor(Date.now()/1000),key=await managerKey(env);
+ if(!sid||!key)throw authError('La session gérant est indisponible.',503);
+ start??=now;
+ const expires=Math.min(start+MAX,now+IDLE);
+ if(expires<=now)throw authError('Session gérant expirée.',401);
+ const mac=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(JSON.stringify([sid,user,String(start),String(now)])));
+ const hex=Array.from(new Uint8Array(mac),v=>v.toString(16).padStart(2,'0')).join('');
+ return {expires,header:cookie(ADMIN_COOKIE,[start,now,hex].join('.'),expires-now)};
+}
+export async function managerActivity(req,env,user,current){
+ const next=await managerCookie(env,sessionId(sessionToken(req)),user,current.start);
+ return Response.json({expires:next.expires},{headers:{'cache-control':'no-store','set-cookie':next.header}});
+}
 const AUTH_ORIGIN='https://macourashop.faroucks.chatgpt.site';
 const authOrigin=env=>String(env.SITE_ORIGIN||AUTH_ORIGIN).replace(/\/$/,'');
 export function authConfigured(env){return /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(env.CUSTOMER_AUTH_URL||'')&&!!String(env.CUSTOMER_AUTH_PUBLIC_KEY||'').trim()}
@@ -31,7 +62,7 @@ export async function customerIdentity(req,env){
 function cookie(name,value,age){return name+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+age}
 function authReply(data,session,clear=false){
  const headers=new Headers({'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
- if(clear){headers.append('set-cookie',cookie(AUTH_COOKIE,'',0));headers.append('set-cookie',cookie(REFRESH_COOKIE,'',0))}
+ if(clear){headers.append('set-cookie',cookie(AUTH_COOKIE,'',0));headers.append('set-cookie',cookie(REFRESH_COOKIE,'',0));headers.append('set-cookie',cookie(ADMIN_COOKIE,'',0))}
  else if(session){const accessAge=Math.max(60,Math.min(Number(session.expires_in)||3600,3600));headers.append('set-cookie',cookie(AUTH_COOKIE,session.access_token,accessAge));if(session.refresh_token)headers.append('set-cookie',cookie(REFRESH_COOKIE,session.refresh_token,60*60*24*30))}
  return new Response(JSON.stringify(data),{headers});
 }
@@ -75,7 +106,11 @@ export async function customerAuthApi(req,env){
  const email=emailValue(b);await throttle(req,env,action,email);
  if(action==='recover'){try{await provider(env,'/recover?redirect_to='+encodeURIComponent(authOrigin(env)+'/#compte'),'POST',{email})}catch(e){if(e.status===429)throw e}return authReply({message:'Demande enregistrée. Si cette adresse correspond à un compte, vérifiez votre boîte de réception et vos courriers indésirables.'})}
  if(action==='signup'){const password=passwordValue(b),name=String(b.name||'').trim();if(name.length<2||name.length>100)throw authError('Indiquez votre nom (2 à 100 caractères).');await provider(env,'/signup','POST',{email,password,data:{name}});return authReply({message:'Consultez votre messagerie pour confirmer votre inscription. Si vous avez déjà un compte, connectez-vous ou réinitialisez votre mot de passe.'})}
- const session=await provider(env,'/token?grant_type=password','POST',{email,password:passwordValue(b)});if(!session.access_token||!session.refresh_token||!session.user?.email_confirmed_at)throw authError('Confirmez votre adresse e-mail avant de vous connecter.');const admin=!!env.ADMIN_EMAIL&&email===env.ADMIN_EMAIL.trim().toLowerCase();return authReply({ok:true,admin},session);
+ const session=await provider(env,'/token?grant_type=password','POST',{email,password:passwordValue(b)});if(!session.access_token||!session.refresh_token||!session.user?.email_confirmed_at)throw authError('Confirmez votre adresse e-mail avant de vous connecter.');const admin=!!env.ADMIN_EMAIL&&email===env.ADMIN_EMAIL.trim().toLowerCase();
+ const response=authReply({ok:true,admin},session);
+ if(admin){const grant=await managerCookie(env,sessionId(session.access_token),publicUser(session.user).id);response.headers.append('set-cookie',grant.header)}
+ else response.headers.append('set-cookie',cookie(ADMIN_COOKIE,'',0));
+ return response;
  }
  if(action==='verify'){
  await throttle(req,env,action);if(!['signup','recovery'].includes(b.type)||typeof b.token_hash!=='string'||!/^[a-f0-9]{32,128}$/.test(b.token_hash))throw authError('Lien invalide.');

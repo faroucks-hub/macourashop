@@ -33,9 +33,6 @@ await appendFile('dist/interface.css',`\n/* Brand artwork */\n.store-header .bra
  if(!html.includes('id="managerLogout"')){
   if(!html.includes(anchor))throw new Error('Admin header anchor not found: logout control cannot be injected safely.');
   html=html.replace(anchor,anchor+'<button class="secondary" id="managerLogout" type="button">Se déconnecter</button>');
-  const script=`<script>document.addEventListener('DOMContentLoaded',()=>{const b=document.getElementById('managerLogout');if(!b)return;b.addEventListener('click',async()=>{if(b.disabled)return;b.disabled=true;const old=b.textContent;b.textContent='Déconnexion…';try{const r=await fetch('/api/auth/logout',{method:'POST',headers:{'content-type':'application/json'},body:'{}',credentials:'same-origin'});if(!r.ok)throw new Error('logout');location.replace('/admin')}catch{b.disabled=false;b.textContent=old;const t=document.getElementById('toast');if(t){t.textContent='Déconnexion impossible. Réessayez.';t.classList.add('show');setTimeout(()=>t.classList.remove('show'),4500)}}})})</script>`;
-  if(!html.includes('</body>'))throw new Error('Closing body tag not found.');
-  html=html.replace('</body>',script+'</body>');
  }
  if(!html.includes('src="/security-ui.js"'))html=html.replace('</body>','<script src="/security-ui.js" defer></script></body>');
  await writeFile('dist/index.html',html);
