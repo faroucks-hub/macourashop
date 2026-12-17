@@ -318,9 +318,11 @@ test('Interface : paramètres produits consultables et chiffres réservés au g�
  this.internal=orderInternalDetails({id:'MC-123',created:'2026-09-01',currency:'EUR',subtotal:5000,shipping:0,total:5000,customer:'Test',country:'FR',status:'Validée',delivery_cost:0,lines:[{name:'Robe',size:'M',color:'Noir',quantity:1,price:5000,costs:{purchase:1000,transport:200}}]});
  this.client=orderTable([{id:'MC-123',created:'2026-09-01',currency:'EUR',total:5000,status:'Validée'}]);
  this.controls=orderControls({currency:'EUR',status:'Validée',lines:[]});
+ this.deliveredProgress=orderProgress({status:'Livrée',details:{}});
  `,context);
- assert.match(context.params,/Prix d’achat/);assert.match(context.params,/editFromParameters/);assert.match(context.internal,/Livraison remise à la cliente/);assert.match(context.internal,/Transport des articles jusqu’au stock/);assert.match(context.internal,/Corriger une erreur de saisie/);assert.ok(!context.client.includes('Marge estimée'));
+ assert.match(context.params,/Prix d’achat/);assert.match(context.params,/editFromParameters/);assert.match(context.internal,/Livraison de la commande à la cliente/);assert.match(context.internal,/Acheminement des articles vers le stock/);assert.match(context.internal,/Marge estimée sur cette commande/);assert.match(context.internal,/Cette marge n’est pas le bénéfice net/);assert.match(context.internal,/Corriger une erreur de saisie/);assert.ok(!context.client.includes('Marge estimée'));
  assert.ok(!context.controls.includes('name="purchase'));assert.ok(context.controls.includes('name="deliveryCost"'));
+ assert.equal((context.deliveredProgress.match(/class="complete"/g)||[]).length,5);assert.ok(!context.deliveredProgress.includes('class="current"'));
 });
 test('Bouton Ajouter au sac : choix, clic, persistance et limite de stock',async()=>{
  const source=(await readFile('app.js','utf8')).replace(/^import .*\n/gm,'').split("$('#cartBtn').onclick=openCart;")[0];
