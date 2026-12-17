@@ -29,7 +29,7 @@ test('Retours : 14 jours France et 10 jours ouvrables Côte d’Ivoire',()=>{
 });
 test('Retour suivi : demande cliente, validation, réception et stock restitué une seule fois',async()=>{
  const t=await ready(),o=(await t.call('/api/orders','POST',order(t.v),'client')).data;
- for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée'})).status,200);
+ for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée',paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200);
  const body={reason:'Taille inadaptée',condition:'Non portée, étiquette présente',confirmed:true};
  assert.equal((await t.call('/api/order/'+o.id+'/return','POST',body,'client')).status,200);
  assert.equal((await t.call('/api/order/'+o.id+'/return','POST',body,'client')).status,409);
@@ -176,10 +176,10 @@ test('Relance via téléphone/code et reçu final seulement livré et payé',asy
  const t=await ready(),o=(await t.call('/api/orders','POST',order(t.v),'client')).data;
  t.sqlite.prepare('UPDATE orders SET details=? WHERE id=?').run(JSON.stringify({...o.details,statusChangedAt:new Date(Date.now()-4*86400000).toISOString()}),o.id);
  const receipt='/api/order/'+o.id+'/receipt';
- const r=(await t.call(receipt,'POST',{},'client')).data;
- assert.equal((await t.call('/api/tracking','POST',{phone:o.phone,code:r.tracking_code,remind:true},null)).status,200);
- assert.equal((await t.call(receipt,'POST',{type:'final'},'client')).status,400);
- for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:false})).status,200);
+ assert.equal((await t.call(receipt,'POST',{},'client')).status,409);
+ assert.equal((await t.call('/api/tracking','POST',{phone:o.phone,code:o.tracking_code,remind:true},null)).status,200);
+ assert.equal((await t.call(receipt,'POST',{type:'final'},'client')).status,409);
+ for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:false,paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200);
  assert.equal((await t.call(receipt,'POST',{type:'final'},'client')).status,400);
  await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:true});
  const final=await t.call(receipt,'POST',{type:'final'},'client');assert.equal(final.status,200);assert.equal(final.data.document_type,'final');assert.equal(final.data.document_audience,'customer');assert.equal(final.data.delivery_cost,undefined);
@@ -395,6 +395,8 @@ test('Reçu : ancien achat reçoit un code stable, accès tiers refusé',async()
  const t=await ready(),o=(await t.call('/api/orders','POST',order(t.v),'client')).data;t.sqlite.prepare('UPDATE orders SET tracking_code=NULL WHERE id=?').run(o.id);
  assert.equal((await t.call('/api/order/'+o.id+'/receipt','POST',{},'other')).status,404);
  assert.equal((await t.call('/api/order/'+o.id+'/receipt','POST',{},null)).status,401);
+ assert.equal((await t.call('/api/order/'+o.id+'/receipt','POST',{},'client')).status,409);
+ await t.call('/api/admin/order','PATCH',{id:o.id,status:'Validée',paid:false});
  const a=await t.call('/api/order/'+o.id+'/receipt','POST',{},'client'),b=await t.call('/api/order/'+o.id+'/receipt','POST',{},'client');
  assert.match(a.data.tracking_code,/^[A-F0-9]{32}$/);assert.equal(a.data.tracking_code,b.data.tracking_code);assert.equal(a.data.document_audience,'customer');
 });
@@ -438,7 +440,7 @@ test('Coûts historiques : seuls les montants manquants peuvent être complété
 });
 test('Commande livrée : tous les coûts manquants restent complétables en une fois',async()=>{
  const t=await ready(),o=(await t.call('/api/orders','POST',order(t.v))).data;
- for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée'})).status,200);
+ for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée',paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200);
  let admin=(await t.call('/api/order/'+o.id)).data;assert.equal(admin.delivery_cost,null);assert.equal(admin.lines[0].costs.purchase,null);assert.equal(admin.lines[0].costs.transport,null);
  assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:true,delivery_cost:3000,expectedStatus:'Livrée',expectedPaid:1,expectedRevision:admin.revision,lineCosts:[{id:admin.lines[0].id,purchase:10000,transport:2000}]})).status,200);
  admin=(await t.call('/api/order/'+o.id)).data;assert.equal(admin.delivery_cost,3000);assert.deepEqual(admin.lines[0].costs,{purchase:10000,transport:2000});assert.equal((await t.call('/api/admin/finances')).data.XOF.incomplete,0);
@@ -446,7 +448,7 @@ test('Commande livrée : tous les coûts manquants restent complétables en une 
 test('Finances : devises séparées, coûts manquants explicites, dépenses annulables',async()=>{
  const t=await ready(),p=t.p;await t.call('/api/admin/product','POST',{...product,id:p.id,revision:p.revision,costs:{XOF:{purchase:10000,transport:2000}}});
  const o=(await t.call('/api/orders','POST',order(t.v))).data;
- for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée'})).status,200);
+ for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée',paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200);
  let f=(await t.call('/api/admin/finances')).data;assert.equal(f.XOF.incomplete,1);assert.equal(f.XOF.estimatedResult,null);
  assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:true,delivery_cost:2000})).status,200);
  const expense={key:crypto.randomUUID(),currency:'XOF',amount:1000,category:'Publicité',description:'Frais test',spent_on:'2026-09-01'};
@@ -680,7 +682,7 @@ for(const deliveryMode of ['address','whatsapp'])test('Parcours client complet s
 async function ready(){const t=await setup();assert.equal((await t.call('/api/admin/settings','PUT',settings)).status,200);assert.equal((await t.call('/api/admin/product','POST',product)).status,201);const data=(await t.call('/api/bootstrap')).data;return {...t,p:data.products[0],v:data.products[0].variants[0]}}
 const order=(v,extra={})=>({key:crypto.randomUUID(),customer:'Cliente de test',phone:'+0000000000',address:'Adresse fictive de test',deliveryMode:'address',neighborhood:'Quartier test',city:'Ville test',postalCode:'75001',email:'',landmark:'',note:'',reviewConfirmed:true,settingsRevision:1,zone:'ci',payment:'cod',currency:'XOF',total:45000,items:[{id:v.id,qty:1}],...extra});
 async function deliverAndPay(t,id){
- for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id,status,paid:status==='Livrée'})).status,200,status);
+ for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id,status,paid:status==='Livrée',paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200,status);
 }
 async function returnAndRefund(t,id,user='client'){
  const request={reason:'Taille inadaptée',condition:'Non portée, étiquette présente',confirmed:true};
@@ -698,6 +700,7 @@ test('Recette 2/4 : France, adresse à préciser, confirmation puis annulation',
  const t=await whatsappReady(),created=await t.call('/api/orders','POST',order(t.v,{settingsRevision:2,deliveryMode:'whatsapp',whatsappContact:'+33612345678',phone:'+33612345678',zone:'fr',currency:'EUR',total:7000,address:'',postalCode:''}),'client');
  assert.equal(created.status,201);assert.equal(created.data.status,'Adresse à confirmer');
  assert.equal((await t.call('/api/admin/order','PATCH',{id:created.data.id,status:'Nouvelle',address:'12 avenue de la Recette, Paris',postalCode:'75002',paid:false})).status,200);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:created.data.id,status:'Validée',paid:false})).status,200);
  const orderReceipt=await t.call('/api/order/'+created.data.id+'/receipt','POST',{},'client');assert.equal(orderReceipt.status,200);assert.equal(orderReceipt.data.document_type,'order');assert.equal(orderReceipt.data.address,'12 avenue de la Recette, Paris');
  assert.equal((await t.call('/api/order/'+created.data.id+'/cancel','POST',{},'client')).status,200);const current=(await t.call('/api/order/'+created.data.id,'GET',null,'client')).data;
  assert.equal(current.status,'Annulée');assert.equal(t.sqlite.prepare('SELECT stock FROM variants').get().stock,2);
@@ -735,8 +738,8 @@ test('Livraison uniquement : prestataires non connectés refusés même avec anc
 });
 test('Quantité nulle, négative, excessive et variantes répétées refusées',async()=>{const t=await ready();for(const qty of [0,-1,3,1.5])assert.ok((await t.call('/api/orders','POST',order(t.v,{items:[{id:t.v.id,qty}]}),'client')).status>=400);assert.ok((await t.call('/api/orders','POST',order(t.v,{items:[{id:t.v.id,qty:1},{id:t.v.id,qty:1}]}),'client')).status>=400)});
 test('Annulation restitue le stock une seule fois',async()=>{const t=await ready();const o=(await t.call('/api/orders','POST',order(t.v),'client')).data;assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Annulée',paid:false})).status,200);assert.equal(t.sqlite.prepare('SELECT stock FROM variants').get().stock,2);assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Annulée',paid:false})).status,200);assert.equal(t.sqlite.prepare('SELECT stock FROM variants').get().stock,2)});
-test('Statuts respectent préparation → prise en charge → acheminement → livraison',async()=>{const t=await ready();const o=(await t.call('/api/orders','POST',order(t.v),'client')).data;assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:false})).status,400);for(const status of ['Validée','Préparation','Expédiée','En acheminement','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée'})).status,200)});
-test('Suivi MacouraShop : zone, estimation et message sont historisés pour la cliente',async()=>{const t=await ready();const o=(await t.call('/api/orders','POST',order(t.v),'client')).data;for(const status of ['Validée','Préparation','Expédiée'])await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:false});const updated=await t.call('/api/admin/order','PATCH',{id:o.id,status:'En acheminement',paid:false,deliveryLocation:'Abidjan · Yopougon',estimatedDelivery:'Aujourd’hui entre 15 h et 18 h',courierName:'Équipe Macoura',note:'Votre colis progresse vers votre zone.'});assert.equal(updated.status,200);const detail=(await t.call('/api/order/'+encodeURIComponent(o.id),'GET',null,'client')).data;assert.equal(detail.status,'En acheminement');assert.equal(detail.details.deliveryLocation,'Abidjan · Yopougon');assert.equal(detail.details.deliveryUpdates.at(-1).estimatedDelivery,'Aujourd’hui entre 15 h et 18 h');assert.match(detail.events.at(-1).note,/progresse vers votre zone/)});
+test('Statuts respectent préparation → prise en charge → acheminement → livraison',async()=>{const t=await ready();const o=(await t.call('/api/orders','POST',order(t.v),'client')).data;assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:false})).status,400);for(const status of ['Validée','Préparation','Expédiée','En acheminement','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:status==='Livrée',paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200)});
+test('Suivi MacouraShop : zone, estimation et message sont historisés pour la cliente',async()=>{const t=await ready();const o=(await t.call('/api/orders','POST',order(t.v),'client')).data;for(const status of ['Validée','Préparation','Expédiée'])await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:false,paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)});const updated=await t.call('/api/admin/order','PATCH',{id:o.id,status:'En acheminement',paid:false,deliveryLocation:'Abidjan · Yopougon',estimatedDelivery:'Aujourd’hui entre 15 h et 18 h',courierName:'Équipe Macoura',note:'Votre colis progresse vers votre zone.'});assert.equal(updated.status,200);const detail=(await t.call('/api/order/'+encodeURIComponent(o.id),'GET',null,'client')).data;assert.equal(detail.status,'En acheminement');assert.equal(detail.details.deliveryLocation,'Abidjan · Yopougon');assert.equal(detail.details.deliveryUpdates.at(-1).estimatedDelivery,'Aujourd’hui entre 15 h et 18 h');assert.match(detail.events.at(-1).note,/progresse vers votre zone/)});
 test('Édition de produit périmée refusée après réservation de stock',async()=>{const t=await ready();await t.call('/api/orders','POST',order(t.v),'client');const edit=await t.call('/api/admin/product','POST',{...product,id:t.p.id,revision:t.p.revision});assert.equal(edit.status,409)});
 test('Modification produit existant et masquage fonctionnels',async()=>{const t=await ready();assert.equal((await t.call('/api/admin/product','POST',{...product,id:t.p.id,revision:t.p.revision,active:false})).status,200);assert.equal((await t.call('/api/bootstrap')).data.products.length,0);assert.equal((await t.call('/api/admin/data')).data.products.length,1)});
 test('Concurrence sur stock : au plus deux unités vendues',async()=>{const t=await ready();const results=await Promise.all([1,2,3].map(()=>t.call('/api/orders','POST',order(t.v),'client')));const ok=results.filter(x=>x.status===201).length;assert.ok(ok>=1&&ok<=2);assert.equal(t.sqlite.prepare('SELECT stock FROM variants').get().stock,2-ok);assert.equal(t.sqlite.prepare('SELECT count(*) AS n FROM orders').get().n,ok)});
@@ -870,7 +873,7 @@ test('Recette mobile : iPhone, Android et très petit écran sont protégés',as
 test('Préparation Vercel : routes, sortie statique et secrets documentés',async()=>{
  const config=JSON.parse(await readFile('vercel.json','utf8')),pkg=JSON.parse(await readFile('package.json','utf8')),api=await readFile('api/route.mjs','utf8'),env=await readFile('.env.vercel.example','utf8');
  assert.equal(config.outputDirectory,'public');
- assert.equal(pkg.scripts['vercel-build'],'node build.mjs');
+ assert.equal(pkg.scripts['vercel-build'],'node scripts/normalize-production-domain.mjs && node build.mjs');
  assert.match(api,/async fetch\(request\)/);
  assert.match(api,/supabaseDatabase/);assert.match(api,/supabaseBucket/);
  for(const key of ['SITE_ORIGIN','ADMIN_EMAIL','CUSTOMER_AUTH_URL','CUSTOMER_AUTH_PUBLIC_KEY','SUPABASE_DB_URL','SUPABASE_SERVICE_ROLE_KEY','SUPABASE_STORAGE_BUCKET'])assert.match(env,new RegExp('^'+key+'=','m'),key);
