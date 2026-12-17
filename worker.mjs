@@ -1,4 +1,4 @@
-import {customerIdentity,customerAuthApi,authConfigured} from './customer-auth.mjs';
+import {customerIdentity,customerAuthApi,authConfigured,managerSession,managerActivity} from './customer-auth.mjs';
 import { DEFAULT_COLORS, colorKey } from './variants.mjs';
 import { CHECKOUT_DEFAULTS, PAYMENT_DEFAULTS, checkoutRules, contactDetails, whatsappDigits, effectivePrice, paymentMethods, promotionQuote } from './commerce.mjs';
 import { ORDER_TRANSITIONS, cancelledOrder, cancellationWindow, returnWindow, normalizePhone, parseCosts, financeSummary, orderFigures, activityReport } from './operations.mjs';
@@ -131,9 +131,13 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
  const customer=await identityProvider(req,env);
  const user=customer?.id||null;
  const email=customer?.email||'';
- const admin=!!user&&!!env.ADMIN_EMAIL&&email.toLowerCase()===env.ADMIN_EMAIL.trim().toLowerCase();
+ const adminIdentity=!!user&&!!env.ADMIN_EMAIL&&email.toLowerCase()===env.ADMIN_EMAIL.trim().toLowerCase();
+ const grant=adminIdentity&&identityProvider===customerIdentity?await managerSession(req,env,user):null;
+ const admin=adminIdentity&&(!!grant||identityProvider!==customerIdentity);
  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('origin')!==requestOrigin(req,env))fail('Origine refusée.',403);
  if(path.startsWith('/api/admin/')&&!admin)fail('Accès réservé à l’administrateur.',403);
+ if(path==='/api/admin/session'&&req.method==='GET')return reply({expires:grant?.expires});
+ if(path==='/api/admin/session'&&req.method==='POST'&&grant)return managerActivity(req,env,user,grant);
  if(path==='/api/admin/notifications'&&req.method==='GET'){
   const row=await q(db,"SELECT count(*) AS count FROM orders o WHERE demo=0 AND COALESCE(json_extract(details,'$.source'),'site')='site' AND status IN ('Nouvelle','Adresse à confirmer')").first();return reply(row);
  }
