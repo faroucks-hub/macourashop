@@ -780,8 +780,30 @@ test('Comptes clients : cookie sécurisé, identité vérifiée, commandes isol�
  assert.equal((await call('/api/orders','GET',null,'client-two')).data.orders.length,0);
  assert.equal((await call('/api/orders','GET',null,'invalid')).status,401);
  assert.equal((await call('/api/auth/login','POST',{email:'owner@example.test',password:'password-long-123'},'','https://evil.test')).status,403);
- t.env.ADMIN_EMAIL=' owner@example.test ';delete t.env.VERCEL;assert.equal((await call('/api/auth/login','POST',{email:'owner@example.test',password:'password-long-123'},'')).data.admin,true);
- assert.equal((await call('/api/bootstrap')).data.admin,true);assert.equal((await call('/api/admin/data')).status,200);
+ t.env.ADMIN_EMAIL=' owner@example.test ';t.env.ADMIN_SESSION_SECRET='x'.repeat(48);
+ const token='test.'+Buffer.from(JSON.stringify({session_id:'manager-session'})).toString('base64url')+'.test';
+ const mock=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>String(url).includes('/token?')?Response.json({access_token:token,refresh_token:'refresh-one',user:user('one')}):String(url).endsWith('/user')&&opts.headers.authorization==='Bearer '+token?Response.json(user('one')):mock(url,opts);
+ const start=Date.now(),clock=Date.now;
+ try{
+ Date.now=()=>start;
+ const adminLogin=await call('/api/auth/login','POST',{email:'owner@example.test',password:'password-long-123'},'');
+ assert.equal(adminLogin.data.admin,true);
+ const cookiePair=res=>res.cookie.match(/__Host-macoura-manager=[^;]+/)[0];
+ let grant=cookiePair(adminLogin);
+ const manager=(path='/api/admin/session',method='GET')=>call(path,method,method==='POST'?{}:null,token+'; '+grant);
+ assert.equal((await call('/api/admin/data','GET',null,token)).status,403);
+ assert.equal((await manager('/api/bootstrap')).data.admin,true);
+ Date.now=()=>start+7199_000;
+ assert.equal((await manager()).status,200);
+ Date.now=()=>start+7200_000;
+ assert.equal((await manager()).status,403);
+ assert.equal((await manager('/api/admin/session','POST')).status,403);
+ grant=cookiePair(await call('/api/auth/login','POST',{email:'owner@example.test',password:'password-long-123'},''));
+ for(let h=3;h<10;h++){Date.now=()=>start+h*3600_000;grant=cookiePair(await manager('/api/admin/session','POST'))}
+ Date.now=()=>start+10*3600_000;
+ assert.equal((await manager()).status,403);
+ }finally{Date.now=clock}
  assert.match((await call('/api/auth/logout','POST',{})).cookie,/Max-Age=0/);
  }finally{globalThis.fetch=original}
 });
@@ -789,6 +811,7 @@ test('Connexion disponible même si la table locale de limitation est absente',a
  const t=await ready(),original=globalThis.fetch;
  t.env.CUSTOMER_AUTH_URL='https://test.supabase.co';t.env.CUSTOMER_AUTH_PUBLIC_KEY='public-test';
  t.env.DB={prepare(){throw new Error('tracking_limits absente')}};
+ delete t.env.ADMIN_EMAIL;
  globalThis.fetch=async url=>String(url).includes('/token?')?Response.json({access_token:'client-one',refresh_token:'refresh-one',expires_in:3600,user:{id:'one',email:'owner@example.test',email_confirmed_at:new Date().toISOString(),user_metadata:{name:'Cliente'}}}):new Response('{}',{status:200});
  try{
   const res=await worker.fetch(new Request(ORIGIN+'/api/auth/login',{method:'POST',headers:{origin:ORIGIN,'content-type':'application/json'},body:JSON.stringify({email:'owner@example.test',password:'password-long-123'})}),t.env);
