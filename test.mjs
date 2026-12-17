@@ -182,7 +182,7 @@ test('Relance via téléphone/code et reçu final seulement livré et payé',asy
  for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:false})).status,200);
  assert.equal((await t.call(receipt,'POST',{type:'final'},'client')).status,400);
  await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:true});
- const final=await t.call(receipt,'POST',{type:'final'},'client');assert.equal(final.status,200);assert.equal(final.data.document_type,'final');assert.equal(final.data.delivery_cost,undefined);
+ const final=await t.call(receipt,'POST',{type:'final'},'client');assert.equal(final.status,200);assert.equal(final.data.document_type,'final');assert.equal(final.data.document_audience,'customer');assert.equal(final.data.delivery_cost,undefined);
  assert.equal((await t.call('/api/order/'+o.id+'/reminder','POST',{},'client')).status,409);
 });
 test('Régression : les boutons Détails / Paramètres et Modifier sont branchés pour chaque produit',async()=>{
@@ -396,7 +396,7 @@ test('Reçu : ancien achat reçoit un code stable, accès tiers refusé',async()
  assert.equal((await t.call('/api/order/'+o.id+'/receipt','POST',{},'other')).status,404);
  assert.equal((await t.call('/api/order/'+o.id+'/receipt','POST',{},null)).status,401);
  const a=await t.call('/api/order/'+o.id+'/receipt','POST',{},'client'),b=await t.call('/api/order/'+o.id+'/receipt','POST',{},'client');
- assert.match(a.data.tracking_code,/^[A-F0-9]{32}$/);assert.equal(a.data.tracking_code,b.data.tracking_code);
+ assert.match(a.data.tracking_code,/^[A-F0-9]{32}$/);assert.equal(a.data.tracking_code,b.data.tracking_code);assert.equal(a.data.document_audience,'customer');
 });
 test('Rejet : motif requis, historique enregistré et stock restitué une fois',async()=>{
  const t=await ready(),o=(await t.call('/api/orders','POST',order(t.v),'client')).data;
