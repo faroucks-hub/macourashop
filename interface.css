@@ -279,3 +279,8 @@ button,a,summary,input,select,textarea{touch-action:manipulation}
 .finance-dated{color:#21563b}
 /* An empty test summary does not belong in the real-activity dashboard. */
 .finance-workspace .finance-test-control.is-empty{display:none}
+
+.account-methods{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+.account-methods a[aria-current="page"]{background:#681f3d;color:white}
+.account-google{display:flex;justify-content:center;width:100%;text-align:center}
+.account-divider{text-align:center;color:var(--muted);margin:1rem 0}
