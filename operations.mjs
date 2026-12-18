@@ -60,14 +60,14 @@ export function activityReport(orders,filters={},generatedAt=new Date().toISOStr
  }));
  return {generatedAt,filters,orders:rows,summaries};
 }
-export function financeSummary(orders,lines,expenses,currency){
- const relevant=orders.filter(o=>o.currency===currency&&!testOrder(o)),active=relevant.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)),delivered=active.filter(o=>o.status==='Livrée');
+export function financeSummary(orders,lines,expenses,currency,{testOnly=false}={}){
+ const relevant=orders.filter(o=>o.currency===currency&&(testOnly?testOrder(o):!testOrder(o))),active=relevant.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)),delivered=active.filter(o=>o.status==='Livrée');
  let knownMargin=0,incomplete=0;
  for(const o of delivered){const items=lines.filter(l=>l.order_id===o.id);let costs=0,missing=o.delivery_cost===null||o.delivery_cost===undefined||!items.length;
  for(const l of items){const c=parseCosts(l.costs);if(c.purchase==null||c.transport==null)missing=true;else costs+=(c.purchase+c.transport)*l.quantity}
  if(missing)incomplete++;else knownMargin+=o.total-costs-o.delivery_cost;
  }
- const overhead=expenses.filter(e=>e.currency===currency&&!e.voided).reduce((s,e)=>s+e.amount,0);
+ const overhead=testOnly?0:expenses.filter(e=>e.currency===currency&&!e.voided).reduce((s,e)=>s+e.amount,0);
  const figures=delivered.map(o=>orderFigures(o,lines.filter(l=>l.order_id===o.id)));
  const purchase=figures.some(f=>f.purchase==null)?null:figures.reduce((n,f)=>n+f.purchase,0);
  const transport=figures.some(f=>f.transport==null||f.delivery==null)?null:figures.reduce((n,f)=>n+f.transport+f.delivery,0);
