@@ -185,7 +185,9 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const os=(await q(db,"SELECT * FROM orders WHERE substr(created,1,10)>=? AND substr(created,1,10)<=? AND demo=0",from,to).all()).results;
   const ls=(await q(db,"SELECT l.* FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE substr(o.created,1,10)>=? AND substr(o.created,1,10)<=? AND o.demo=0",from,to).all()).results;
   const es=(await q(db,'SELECT * FROM expenses WHERE spent_on>=? AND spent_on<=? ORDER BY spent_on DESC',from,to).all()).results;
-  return reply({EUR:financeSummary(os,ls,es,'EUR'),XOF:financeSummary(os,ls,es,'XOF'),expenses:es});
+  const testRows=(await q(db,"SELECT id,currency,total,paid,created FROM orders WHERE substr(created,1,10)>=? AND substr(created,1,10)<=? AND demo=1 ORDER BY created DESC",from,to).all()).results;
+  const testPurchases=Object.fromEntries(['EUR','XOF'].map(currency=>{const rows=testRows.filter(o=>o.currency===currency);return [currency,{count:rows.length,total:rows.reduce((sum,o)=>sum+o.total,0),lastAt:rows[0]?.created||null,lastId:rows[0]?.id||null}]}));
+  return reply({EUR:financeSummary(os,ls,es,'EUR'),XOF:financeSummary(os,ls,es,'XOF'),expenses:es,testPurchases});
  }
  if(path==='/api/admin/expense'&&req.method==='POST'){
   const b=await json(req);if(!['EUR','XOF'].includes(b.currency))fail('Devise invalide.');const amount=num(b.amount);if(!amount)fail('Montant positif requis.');const date=str(b.spent_on,10,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||(Number.isNaN(Date.parse(date+'T00:00:00Z'))?'':new Date(date+'T00:00:00Z').toISOString()).slice(0,10)!==date)fail('Date invalide.');

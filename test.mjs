@@ -374,6 +374,15 @@ test('Sécurité admin : les anciens en-têtes oai ne donnent aucun accès',asyn
  const res=await worker.fetch(new Request(ORIGIN+'/api/admin/finances',{headers}),t.env);
  assert.equal(res.status,403);
 });
+test('Finance : un paiement test est visible séparément sans gonfler les recettes',async()=>{
+ const t=await ready();await t.call('/api/admin/demo','POST',{});
+ const demo=(await t.call('/api/admin/data')).data.products.find(p=>p.demo),created=await t.call('/api/orders','POST',order(demo.variants[0]));
+ assert.equal(created.status,201);assert.equal(created.data.demo,1);
+ const finance=(await t.call('/api/admin/finances')).data;
+ assert.equal(finance.XOF.received,0);assert.equal(finance.XOF.ordered,0);
+ assert.equal(finance.testPurchases.XOF.count,1);assert.equal(finance.testPurchases.XOF.total,45000);
+ assert.equal(finance.testPurchases.XOF.lastId,created.data.id);assert.ok(finance.testPurchases.XOF.lastAt);
+});
 test('Sécurité commandes : limitation par cliente et IP avant épuisement du stock',async()=>{
  const t=await ready();t.sqlite.prepare('UPDATE variants SET stock=20').run();
  for(let i=0;i<5;i++)assert.equal((await t.call('/api/orders','POST',order(t.v,{key:crypto.randomUUID()}),'client')).status,201);

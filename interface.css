@@ -269,3 +269,5 @@ button,a,summary,input,select,textarea{touch-action:manipulation}
 
 /* Parcours d'achat : contenu et total en colonnes, avertissement sous l'ensemble. */
 #bagContent>.payment-security-notice{width:100%;margin-top:24px;clear:both}
+.finance-test-control{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:16px 0;padding:16px 18px;border:1px solid #9fd8b4;border-radius:14px;background:#f1fbf5;color:#173d27}.finance-test-control p{margin:5px 0 0}.finance-test-control>span{flex:none;padding:6px 10px;border-radius:999px;background:#d9f2e2;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em}.finance-test-control.is-empty{border-color:var(--line);background:var(--surface);color:inherit}
+@media(max-width:640px){.finance-test-control{align-items:flex-start;flex-direction:column}.finance-test-control>span{align-self:flex-start}}
