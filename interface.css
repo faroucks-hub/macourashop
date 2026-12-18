@@ -271,3 +271,11 @@ button,a,summary,input,select,textarea{touch-action:manipulation}
 #bagContent>.payment-security-notice{width:100%;margin-top:24px;clear:both}
 .finance-test-control{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:16px 0;padding:16px 18px;border:1px solid #9fd8b4;border-radius:14px;background:#f1fbf5;color:#173d27}.finance-test-control p{margin:5px 0 0}.finance-test-control>span{flex:none;padding:6px 10px;border-radius:999px;background:#d9f2e2;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em}.finance-test-control.is-empty{border-color:var(--line);background:var(--surface);color:inherit}
 @media(max-width:640px){.finance-test-control{align-items:flex-start;flex-direction:column}.finance-test-control>span{align-self:flex-start}}
+
+.finance-date-alert{margin:1rem 0;padding:1rem;border:1px solid #b7791f;border-left:5px solid #b7791f;border-radius:8px;background:#fff8e7;color:#674300}
+.finance-date-alert h2{margin:0;font-size:1.1rem}
+.finance-date-alert ul{list-style:none;margin:.75rem 0 0;padding:0}
+.finance-date-alert li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;padding:.5rem 0;border-top:1px solid #dfc794}
+.finance-dated{color:#21563b}
+/* An empty test summary does not belong in the real-activity dashboard. */
+.finance-workspace .finance-test-control.is-empty{display:none}
