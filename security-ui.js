@@ -18,7 +18,7 @@
  });
  const STYLE_ID='macoura-payment-security-style';
  const NOTICE_CLASS='payment-security-notice';
- const targets=['bagContent','trackingContent','customerOrders','dialogContent','accountContent'];
+ const targets=['bagContent','trackingContent','customerOrders','dialogContent'];
  const style=`
  .${NOTICE_CLASS}{margin:18px 0;padding:18px 20px;border:1px solid #c9a96e;border-left:4px solid #681f3d;background:#fffaf1;color:#2b2225;border-radius:5px;box-shadow:0 8px 24px #32121d0b}
  .${NOTICE_CLASS}__head{display:flex;align-items:center;gap:10px;margin-bottom:9px;color:#431326;font-weight:800;font-size:14px;letter-spacing:.02em}
