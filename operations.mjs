@@ -45,6 +45,31 @@ export function managementRisks(orders,products=[],now=Date.now()){
 }
 export function normalizePhone(value){return String(value||'').replace(/\D/g,'').replace(/^00/,'')}
 export function parseCosts(value){if(typeof value==='string'){try{return JSON.parse(value)}catch{return {}}}return value||{}}
+export function salesEvolution(orders,lines,from,to,weekly=false){
+ const day=86400000,start=Date.parse(from),end=Date.parse(to),span=(end-start)/day+1;
+ const iso=n=>new Date(n).toISOString().slice(0,10);
+ const key=n=>weekly?iso(start+Math.floor((n-start)/(7*day))*7*day):iso(n).slice(0,7);
+ const result={from,to,previousFrom:iso(start-span*day),previousTo:iso(start-day),weekly,currencies:{}};
+ for(const currency of ['EUR','XOF']){
+  const empty=()=>({delivered:0,received:0,count:0,margin:0,incomplete:0});
+  const current=empty(),previous=empty(),buckets=new Map(),missing={delivery:0,payment:0};
+  for(let n=start;n<=end;n+=day)if(!buckets.has(key(n)))buckets.set(key(n),empty());
+  const add=(date,fn)=>{const n=Date.parse(date);if(n>=start&&n<=end){fn(current);fn(buckets.get(key(n)))}else if(n>=start-span*day&&n<start)fn(previous)};
+  for(const o of orders){
+   const details=parseCosts(o.details);
+   if(o.currency!==currency||o.demo||String(o.customer||'').trim().toLowerCase()==='test'||details.paymentTest===true||cancelledOrder(o)||refundedOrder({...o,details}))continue;
+   if(o.paid){if(!o.details||!details.paidOn)missing.payment++;else add(details.paidOn,b=>b.received+=o.total)}
+   if(o.status==='Livrée'){
+    if(!o.delivered_on){missing.delivery++;continue}
+    const margin=orderFigures(o,lines.filter(l=>l.order_id===o.id)).margin;
+    add(o.delivered_on,b=>{b.delivered+=o.total;b.count++;if(margin==null)b.incomplete++;else b.margin+=margin});
+   }
+  }
+  const finalize=b=>({...b,margin:b.incomplete?null:b.margin});
+  result.currencies[currency]={current:finalize(current),previous:finalize(previous),missing,series:[...buckets].map(([period,b])=>({period,...finalize(b)}))};
+ }
+ return result;
+}
 export function orderFigures(order,lines){
  const total=key=>lines.length&&lines.every(l=>parseCosts(l.costs)[key]!=null)?lines.reduce((sum,l)=>sum+parseCosts(l.costs)[key]*l.quantity,0):null;
  const purchase=total('purchase'),transport=total('transport'),delivery=order.delivery_cost??null;

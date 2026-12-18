@@ -53,6 +53,24 @@ export function activityWorkbook(report){
  }
  return book;
 }
+export async function downloadEvolution(data,type){
+ const filename='Macourashop-evolution-'+data.from+'-'+data.to;
+ const headings=['Période','Ventes livrées','Encaissements','Commandes livrées','Marge estimée'];
+ const rowsFor=(v,c)=>[...v.series,{period:'Total sélection',...v.current},{period:'Période précédente',...v.previous}].map(b=>[b.period,b.delivered/(c==='EUR'?100:1),b.received/(c==='EUR'?100:1),b.count,b.margin==null?'À compléter':b.margin/(c==='EUR'?100:1)]);
+ if(type==='pdf'){
+  const fonts=await receiptFonts(),doc=new jsPDF();
+  doc.addFileToVFS('Evolution.ttf',fonts.regular);doc.addFont('Evolution.ttf','Evolution','normal');doc.setFont('Evolution');
+  for(const [i,[c,v]] of Object.entries(data.currencies).entries()){
+   if(i)doc.addPage();let y=20;const header=()=>{doc.setFontSize(14);doc.text('Évolution des ventes - '+c,15,y);y+=8;doc.setFontSize(9);doc.text(data.from+' au '+data.to+' | comparaison : '+data.previousFrom+' au '+data.previousTo,15,y);y+=7;doc.text('Sans date : '+v.missing.delivery+' livraison(s), '+v.missing.payment+' paiement(s)',15,y);y+=9;headings.forEach((h,j)=>doc.text(h,15+j*37,y));y+=7};
+   header();for(const row of rowsFor(v,c)){if(y>275){doc.addPage();y=20;header()}row.forEach((item,j)=>doc.text(String(item),15+j*37,y));y+=6}
+  }
+  doc.save(filename+'.pdf');return;
+ }
+ const book=new ExcelJS.Workbook();
+ for(const [c,v] of Object.entries(data.currencies)){const sheet=book.addWorksheet(c);sheet.columns=headings.map(header=>({header,width:25}));sheet.addRows(rowsFor(v,c));sheet.addRows([[],['Sélection',data.from,data.to],['Comparaison',data.previousFrom,data.previousTo],['Livraisons sans date',v.missing.delivery],['Paiements sans date',v.missing.payment]]);sheet.views=[{state:'frozen',ySplit:1}]}
+ const buffer=await book.xlsx.writeBuffer(),url=URL.createObjectURL(new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+ const a=document.createElement('a');a.href=url;a.download=filename+'.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
 export async function downloadActivity(report,type){
  const filename='Macourashop-rapport-'+report.generatedAt.slice(0,10);
  if(type==='pdf'){activityPDF(report,await receiptFonts()).save(filename+'.pdf');return}

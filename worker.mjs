@@ -1,3 +1,4 @@
+import {salesEvolution} from './operations.mjs';
 import {customerIdentity,customerAuthApi,authConfigured,managerSession,managerActivity} from './customer-auth.mjs';
 import { DEFAULT_COLORS, colorKey } from './variants.mjs';
 import { CHECKOUT_DEFAULTS, PAYMENT_DEFAULTS, checkoutRules, contactDetails, whatsappDigits, effectivePrice, paymentMethods, promotionQuote } from './commerce.mjs';
@@ -178,6 +179,14 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const b=await json(req);if(!admin&&['Nouvelle','Adresse à confirmer'].includes(o.status))fail('Le bon de commande sera disponible après validation.',409);if(b.type==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
   if(!o.tracking_code)await q(db,'UPDATE orders SET tracking_code=? WHERE id=? AND tracking_code IS NULL',crypto.randomUUID().replace(/-/g,'').toUpperCase(),id).run();
   return reply({...await orderDetail(db,id),document_type:b.type==='final'?'final':'order',document_audience:admin?'internal':'customer'});
+ }
+ if(path==='/api/admin/finance-evolution'&&req.method==='GET'){
+  const from=url.searchParams.get('from'),to=url.searchParams.get('to');
+  const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+  if(!valid(from)||!valid(to)||from>to||Date.parse(to)-Date.parse(from)>365*86400000)fail('Choisissez une période valide de 366 jours maximum.');
+  const os=(await q(db,"SELECT o.*,substr((SELECT MIN(e.created) FROM order_events e WHERE e.order_id=o.id AND e.status='Livrée'),1,10) AS delivered_on FROM orders o WHERE o.demo=0 AND (o.paid=1 OR o.status='Livrée')").all()).results;
+  const ls=(await q(db,"SELECT l.* FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE o.demo=0 AND o.status='Livrée'").all()).results;
+  return reply(salesEvolution(os,ls,from,to,url.searchParams.get('group')==='week'));
  }
  if(path==='/api/admin/finances'&&req.method==='GET'){
   const from=url.searchParams.get('from')||'0000-01-01',to=url.searchParams.get('to')||'9999-12-31';

@@ -972,3 +972,15 @@ test('Preuve de commande : image privée, vérifiée et remplaçable',async()=>{
  const detail=(await t.call('/api/order/'+created.data.id,'GET')).data;assert.equal(detail.details.proof.name,'capture commande.png');assert.equal(detail.details.proof.key.startsWith('order-proofs/'+created.data.id+'/'),true);
  res=await t.raw(path,'POST',Uint8Array.from([1,2,3]),{'content-type':'image/png'});assert.equal(res.status,400);
 });
+
+import {salesEvolution} from './operations.mjs';
+test('Évolution : dates de livraison et de paiement, tests exclus et marge inconnue',()=>{
+ const order={id:'a',currency:'XOF',status:'Livrée',total:45000,paid:1,delivered_on:'2026-01-31',details:JSON.stringify({paidOn:'2026-02-02'})};
+ const other={...order,id:'b',currency:'EUR',delivered_on:null,details:'{}'};
+ const result=salesEvolution([order,{...order,id:'test',customer:'Test'},other],[],'2026-02-01','2026-02-28');
+ assert.equal(result.currencies.XOF.current.received,45000);
+ assert.equal(result.currencies.XOF.current.delivered,0);
+ assert.equal(result.currencies.XOF.previous.delivered,45000);
+ assert.equal(result.currencies.XOF.previous.margin,null);
+ assert.deepEqual(result.currencies.EUR.missing,{delivery:1,payment:1});
+});
