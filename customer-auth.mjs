@@ -94,7 +94,32 @@ async function throttle(req,env,action,email){
 }
 export async function customerAuthApi(req,env){
  const action=new URL(req.url).pathname.split('/').pop();
- if(req.method==='GET'&&action==='session'){const current=await renewableSession(req,env);return authReply({configured:authConfigured(env),customer:current.user},current.session,!current.user&&(!!sessionToken(req)||!!refreshToken(req)))}
+ const google=authConfigured(env)&&env.CUSTOMER_GOOGLE_ENABLED==='true',pkce='__Host-macoura-google';
+ if(req.method==='GET'&&action==='google'&&google){
+  const verifier=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
+  const challenge=btoa(String.fromCharCode(...hash)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const url=new URL(env.CUSTOMER_AUTH_URL+'/auth/v1/authorize');
+  url.search=new URLSearchParams({provider:'google',redirect_to:authOrigin(env)+'/api/auth/google-callback',code_challenge:challenge,code_challenge_method:'s256'});
+  return new Response(null,{status:303,headers:{location:url.href,'set-cookie':cookie(pkce,verifier,600),'cache-control':'no-store','referrer-policy':'no-referrer'}});
+ }
+ if(req.method==='GET'&&action==='google-callback'&&google){
+  const verifier=cookieValue(req,pkce), code=new URL(req.url).searchParams.get('code');
+  let session;
+  try{
+   if(verifier&&code&&code.length<=512){
+    const s=await provider(env,'/token?grant_type=pkce','POST',{auth_code:code,code_verifier:verifier});
+    if(s.access_token&&s.refresh_token&&publicUser(s.user)&&s.user.email?.toLowerCase()!==env.ADMIN_EMAIL?.trim().toLowerCase())session=s;
+   }
+  }catch{}
+  const response=authReply({},session);
+  response.headers.append('set-cookie',cookie(pkce,'',0));
+  if(session)response.headers.append('set-cookie',cookie(ADMIN_COOKIE,'',0));
+  response.headers.set('location',authOrigin(env)+'/#compte'+(session?'':'?google=error'));
+  response.headers.set('referrer-policy','no-referrer');
+  return new Response(null,{status:303,headers:response.headers});
+ }
+ if(req.method==='GET'&&action==='session'){const current=await renewableSession(req,env);return authReply({configured:authConfigured(env),google,customer:current.user},current.session,!current.user&&(!!sessionToken(req)||!!refreshToken(req)))}
  if(req.method!=='POST')throw authError('Méthode refusée.',405);
  if(req.headers.get('origin')!==authOrigin(env))throw authError('Origine refusée.',403);
  if(!req.headers.get('content-type')?.includes('application/json'))throw authError('Format invalide.');
