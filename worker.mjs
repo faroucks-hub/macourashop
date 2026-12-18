@@ -187,7 +187,18 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const es=(await q(db,'SELECT * FROM expenses WHERE spent_on>=? AND spent_on<=? ORDER BY spent_on DESC',from,to).all()).results;
   const testRows=os.filter(testOrder).sort((a,b)=>b.created.localeCompare(a.created));
   const testPurchases=Object.fromEntries(['EUR','XOF'].map(currency=>{const rows=testRows.filter(o=>o.currency===currency);return [currency,{count:rows.length,total:rows.reduce((sum,o)=>sum+o.total,0),lastAt:rows[0]?.created||null,lastId:rows[0]?.id||null}]}));
-  return reply({EUR:financeSummary(os,ls,es,'EUR'),XOF:financeSummary(os,ls,es,'XOF'),expenses:es,testPurchases,testFinance:{EUR:financeSummary(os,ls,[],'EUR',{testOnly:true}),XOF:financeSummary(os,ls,[],'XOF',{testOnly:true})}});
+  const paidOrders=(await q(db,'SELECT id,currency,total,details,demo FROM orders WHERE demo=0 AND paid=1').all()).results;
+  const cash={};
+  for(const currency of ['EUR','XOF']){
+   const rows=paidOrders.map(o=>({...o,details:parseCosts(o.details)})).filter(o=>o.currency===currency&&!testOrder(o));
+   const inPeriod=d=>typeof d==='string'&&d>=from&&d<=to;
+   cash[currency]={
+    received:rows.filter(o=>inPeriod(o.details.paidOn)).reduce((sum,o)=>sum+o.total,0),
+    undated:rows.filter(o=>!o.details.paidOn).map(o=>({id:o.id,total:o.total})),
+    expenses:es.filter(e=>e.currency===currency&&!e.voided).reduce((sum,e)=>sum+e.amount,0)
+   };
+  }
+  return reply({EUR:financeSummary(os,ls,es,'EUR'),XOF:financeSummary(os,ls,es,'XOF'),expenses:es,cash,testPurchases,testFinance:{EUR:financeSummary(os,ls,[],'EUR',{testOnly:true}),XOF:financeSummary(os,ls,[],'XOF',{testOnly:true})}});
  }
  if(path==='/api/admin/expense'&&req.method==='POST'){
   const b=await json(req);if(!['EUR','XOF'].includes(b.currency))fail('Devise invalide.');const amount=num(b.amount);if(!amount)fail('Montant positif requis.');const date=str(b.spent_on,10,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||(Number.isNaN(Date.parse(date+'T00:00:00Z'))?'':new Date(date+'T00:00:00Z').toISOString()).slice(0,10)!==date)fail('Date invalide.');
@@ -350,6 +361,12 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   if(b.expectedRevision!==undefined&&b.expectedRevision!==old.revision)fail('Commande modifiée : rechargez avant de sauvegarder.',409);
   const deliveryCost=b.delivery_cost===undefined?old.delivery_cost:b.delivery_cost;if(deliveryCost!==null)num(deliveryCost);if(old.delivery_cost!=null&&deliveryCost!==old.delivery_cost){if(!correctionReason)fail('Utilisez « Corriger une saisie » et indiquez le motif.');corrections.push({field:'delivery',from:old.delivery_cost,to:deliveryCost});}
   let address=old.address,details=old.details;
+  if(!paid&&old.paid)details={...details,paidOn:null};
+  if(b.paidOn!==undefined){
+   const day=b.paidOn,parsed=new Date(day);
+   if(!paid||typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(+parsed)||parsed.toISOString().slice(0,10)!==day||day>new Date().toISOString().slice(0,10))fail('Indiquez une date d’encaissement valide, non future.');
+   if(day!==details.paidOn)details={...details,paidOn:day,paymentDateHistory:[...(details.paymentDateHistory||[]),{from:details.paidOn||null,to:day,recordedAt:new Date().toISOString()}]};
+  }
   if(b.paymentPrerequisiteVerified!==undefined&&typeof b.paymentPrerequisiteVerified!=='boolean')fail('État du paiement préalable invalide.');
   const prerequisite=b.paymentPrerequisiteVerified===undefined?!!details.paymentPrerequisiteVerified:b.paymentPrerequisiteVerified===true;
   const prerequisiteChanged=prerequisite!==!!details.paymentPrerequisiteVerified;

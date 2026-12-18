@@ -467,6 +467,11 @@ test('Finances : devises séparées, coûts manquants explicites, dépenses annu
  const expense={key:crypto.randomUUID(),currency:'XOF',amount:1000,category:'Publicité',description:'Frais test',spent_on:'2026-09-01'};
  const e=await t.call('/api/admin/expense','POST',expense);assert.equal(e.status,201);assert.equal((await t.call('/api/admin/expense','POST',expense)).data.id,e.data.id);
  f=(await t.call('/api/admin/finances')).data;assert.equal(f.XOF.received,45000);assert.equal(f.XOF.knownMargin,31000);assert.equal(f.XOF.overhead,1000);assert.equal(f.XOF.estimatedResult,30000);assert.equal(f.EUR.received,0);
+ assert.equal(f.cash.XOF.received,0);assert.equal(f.cash.XOF.undated[0].id,o.id);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:true,paidOn:'2020-02-30'})).status,400);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Livrée',paid:true,paidOn:'2020-02-29'})).status,200);
+ const dated=(await t.call('/api/admin/finances?from=2020-02-29&to=2020-02-29')).data;
+ assert.equal(dated.XOF.orders,0);assert.equal(dated.cash.XOF.received,45000);assert.equal(dated.cash.EUR.received,0);assert.equal(dated.cash.XOF.undated.length,0);
  await t.call('/api/admin/expense','PATCH',{id:e.data.id});assert.equal((await t.call('/api/admin/finances')).data.XOF.overhead,0);
  assert.equal((await t.call('/api/admin/finances','GET',null,'client')).status,403);
  assert.equal((await t.call('/api/admin/expense','POST',{...expense,key:crypto.randomUUID(),spent_on:'2026-13-90'})).status,400);

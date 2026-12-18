@@ -402,6 +402,19 @@ function orderControls(o){
  '</div><p class="form-error" role="alert"></p><details class="payment-controls"><summary>Gérer le paiement et le coût de livraison · '+paymentLabel(o)+'</summary><p>Cette section ne change pas l’étape de traitement de la commande.</p><label class="check-label"><input type="checkbox" name="paid" '+(o.paid?'checked':'')+'> Paiement réellement encaissé</label><label>Coût réel de livraison ('+o.currency+')<input name="deliveryCost" type="number" min="0" step="'+(o.currency==='EUR'?'0.01':'1')+'" value="'+cv(o.delivery_cost)+'"></label><p class="muted">Vide = inconnu ; 0 = aucun coût. Ne pas saisir ici le transport d’approvisionnement.</p><button type="submit" class="secondary" id="saveOrderFields">Enregistrer le paiement et les frais</button></details></form>';
 }
 function bindOrderWorkflow(o){
+ if(o.paid&&$('#statusForm')){
+  const dateButton=document.createElement('button');
+  dateButton.type='button';dateButton.className='secondary';
+  dateButton.textContent=o.details?.paidOn?'Corriger la date d’encaissement ('+o.details.paidOn+')':'Renseigner la date d’encaissement';
+  $('#statusForm').after(dateButton);
+  dateButton.onclick=async()=>{
+   const paidOn=prompt('Date réelle d’encaissement (AAAA-MM-JJ)',o.details?.paidOn||'');
+   if(paidOn===null)return;
+   dateButton.disabled=true;
+   try{await api('/api/admin/order','PATCH',{id:o.id,status:o.status,paid:true,paidOn,expectedRevision:o.revision});await viewOrder(o.id);toast('Date enregistrée.')}
+   catch(err){toast(err.message);dateButton.disabled=false}
+  };
+ }
  const f=$('#statusForm');
  $$('[data-next-status]').forEach(b=>b.onclick=()=>{
   const status=b.dataset.nextStatus;
@@ -414,7 +427,12 @@ function bindOrderWorkflow(o){
   const buttons=[...f.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);f.querySelector('.form-error').textContent='';
   const amount=f.elements.deliveryCost.value===''?null:Math.round(Number(f.elements.deliveryCost.value)*(o.currency==='EUR'?100:1));
   try{
-   await api('/api/admin/order','PATCH',{id:o.id,status:f.elements.status.value,paid:f.elements.paid.checked,paymentPrerequisiteVerified:f.elements.paymentPrerequisiteVerified?.checked,address:f.elements.address?.value,postalCode:f.elements.postalCode?.value,note:f.elements.note.value,deliveryLocation:f.elements.deliveryLocation?.value,estimatedDelivery:f.elements.estimatedDelivery?.value,courierName:f.elements.courierName?.value,delivery_cost:amount,expectedStatus:o.status,expectedPaid:o.paid,expectedRevision:o.revision});
+   let paidOn;
+   if(f.elements.paid.checked&&!o.paid){
+    paidOn=prompt('Date réelle d’encaissement (AAAA-MM-JJ)',new Date().toISOString().slice(0,10));
+    if(paidOn===null){buttons.forEach(b=>b.disabled=false);f.dataset.saving='false';return}
+   }
+   await api('/api/admin/order','PATCH',{id:o.id,status:f.elements.status.value,paid:f.elements.paid.checked,paidOn,paymentPrerequisiteVerified:f.elements.paymentPrerequisiteVerified?.checked,address:f.elements.address?.value,postalCode:f.elements.postalCode?.value,note:f.elements.note.value,deliveryLocation:f.elements.deliveryLocation?.value,estimatedDelivery:f.elements.estimatedDelivery?.value,courierName:f.elements.courierName?.value,delivery_cost:amount,expectedStatus:o.status,expectedPaid:o.paid,expectedRevision:o.revision});
    await refreshAdmin();await viewOrder(o.id);toast('Commande mise à jour. Le suivi client est actualisé.');
   }catch(err){f.querySelector('.form-error').textContent=err.message;buttons.forEach(b=>b.disabled=false);f.dataset.saving='false'}
  };
@@ -631,6 +649,13 @@ async function renderFinances(root){
  try{
  const data=await api('/api/admin/finances?'+new URLSearchParams(financePeriod));if(section!=='finances'||request!==financeRequest)return;
  root.innerHTML='<section class="finance-workspace"><div class="finance-controls"><div class="order-buckets" aria-label="Type de bilan">'+[['real','Activité réelle'],['test','Simulation']].map(([id,label])=>'<button class="secondary" data-finance-mode="'+id+'" aria-pressed="'+(id===financeMode)+'">'+label+'</button>').join('')+'</div><div class="order-buckets" aria-label="Devise du bilan">'+['EUR','XOF'].map(c=>'<button class="secondary" data-finance-currency="'+c+'" aria-pressed="'+(c===financeCurrency)+'">'+(c==='EUR'?'Euro · EUR':'Franc CFA · XOF')+'</button>').join('')+'</div><button class="secondary" id="financeExport">Rapport & téléchargements</button></div><form id="financePeriod" class="finance-period"><label>Commandes créées du<input type="date" name="from" value="'+esc(financePeriod.from)+'"></label><label>Au<input type="date" name="to" value="'+esc(financePeriod.to)+'"></label><button class="secondary">Appliquer</button><button type="button" id="allFinance" class="text-link">Tout l’historique</button></form><p class="finance-scope muted">'+(financeMode==='test'?'Simulation du bilan à partir des achats test. Aucun montant n’est ajouté à l’activité réelle.':'Commandes réelles créées sur la période sélectionnée, selon leur état actuel.')+'</p>'+financeWorkspace(data,financeCurrency)+(financeMode==='real'?'<details class="cost-panel"><summary>Ajouter un frais général payé</summary><p class="muted">Exemples : emballage global, publicité, abonnement. Ne ressaisissez pas les achats ou transports déjà imputés aux commandes.</p><form id="expenseForm" class="settings-form"><div class="form-grid"><label>Date<input name="spent_on" type="date" required value="'+new Date().toISOString().slice(0,10)+'"></label><label>Devise<select name="currency"><option>EUR</option><option>XOF</option></select></label><label>Montant payé<input name="amount" type="number" min="0.01" step="0.01" required></label><label>Catégorie<select name="category"><option>Publicité</option><option>Emballage</option><option>Abonnement</option><option>Autre frais général</option></select></label></div><label>Description<input name="description" maxlength="300" required></label><button class="primary">Enregistrer le frais</button><p class="inline-error" role="alert"></p></form></details><h2 class="finance-expenses-title">Frais généraux</h2><p class="muted">Dépenses datées dans la période, dans la devise sélectionnée.</p><div class="table-scroll"><table><thead><tr><th>Date</th><th>Libellé</th><th>Montant</th><th>État</th><th></th></tr></thead><tbody>'+data.expenses.filter(e=>e.currency===financeCurrency).map(e=>'<tr><td>'+esc(e.spent_on)+'</td><td>'+esc(e.category)+'<br>'+esc(e.description)+'</td><td>'+money(e.amount,e.currency)+'</td><td>'+(e.voided?'Annulé':'Enregistré')+'</td><td>'+(e.voided?'':'<button class="text-link" data-void-expense="'+esc(e.id)+'">Annuler cette saisie</button>')+'</td></tr>').join('')+'</tbody></table></div>'+(!data.expenses.some(e=>e.currency===financeCurrency)?'<p class="muted">Aucun frais général enregistré pour cette sélection.</p>':''):'')+'<p class="finance-footnote muted">Bilan de gestion, sans vérification bancaire. Devises séparées.</p></section>';
+ const cash=data.cash?.[financeCurrency];
+ if(cash&&financeMode==='real'){
+  $('#financePeriod [name="from"]').parentElement.firstChild.textContent='Période du';
+  $('.finance-scope').textContent='Encaissements par date réelle, frais par date de dépense. Le bilan de rentabilité ci-dessous reste filtré par date de création des commandes.';
+  $('.finance-scope').insertAdjacentHTML('afterend','<section class="checkout-card"><h2>Trésorerie suivie</h2><p>Encaissements datés : <strong>'+money(cash.received,financeCurrency)+'</strong> · Frais généraux payés : <strong>'+money(cash.expenses,financeCurrency)+'</strong></p><p class="muted">Ce suivi ne constitue pas un solde bancaire et ne déduit pas les achats de stock ni les remboursements dont le montant réel n’est pas enregistré.</p>'+(cash.undated.length?'<details><summary>'+cash.undated.length+' encaissement(s) sans date, exclus des totaux de période</summary>'+cash.undated.map(o=>'<p><button class="text-link" data-date-payment="'+esc(o.id)+'">'+esc(o.id.slice(0,11))+' · '+money(o.total,financeCurrency)+' : renseigner la date</button></p>').join('')+'</details>':'')+'</section><h2>Rentabilité des commandes</h2>');
+  $$('[data-date-payment]').forEach(button=>button.onclick=()=>viewOrder(button.dataset.datePayment));
+ }
  $('#financePeriod').onsubmit=e=>{e.preventDefault();financePeriod=Object.fromEntries(new FormData(e.target));renderFinances(root)};
  $('#allFinance').onclick=()=>{financePeriod={from:'',to:''};renderFinances(root)};
  $$('[data-finance-currency]').forEach(b=>b.onclick=()=>{financeCurrency=b.dataset.financeCurrency;renderFinances(root)});
