@@ -1,7 +1,7 @@
 import {customerIdentity,customerAuthApi,authConfigured,managerSession,managerActivity} from './customer-auth.mjs';
 import { DEFAULT_COLORS, colorKey } from './variants.mjs';
 import { CHECKOUT_DEFAULTS, PAYMENT_DEFAULTS, checkoutRules, contactDetails, whatsappDigits, effectivePrice, paymentMethods, promotionQuote } from './commerce.mjs';
-import { ORDER_TRANSITIONS, cancelledOrder, cancellationWindow, returnWindow, normalizePhone, parseCosts, financeSummary, orderFigures, activityReport } from './operations.mjs';
+import { ORDER_TRANSITIONS, cancelledOrder, cancellationWindow, returnWindow, normalizePhone, parseCosts, financeSummary, orderFigures, activityReport, testOrder } from './operations.mjs';
 const ORIGIN='https://macourashop.faroucks.chatgpt.site';
 const requestOrigin=(req,env)=>String(env.SITE_ORIGIN||ORIGIN).replace(/\/$/,'');
 const STATUS_SINCE="COALESCE(json_extract(o.details,'$.statusChangedAt'),(SELECT MIN(e.created) FROM order_events e WHERE e.order_id=o.id AND e.status=o.status),o.created)";
@@ -182,10 +182,10 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
  if(path==='/api/admin/finances'&&req.method==='GET'){
   const from=url.searchParams.get('from')||'0000-01-01',to=url.searchParams.get('to')||'9999-12-31';
   if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to)fail('Période invalide.');
-  const os=(await q(db,"SELECT * FROM orders WHERE substr(created,1,10)>=? AND substr(created,1,10)<=? AND demo=0",from,to).all()).results;
-  const ls=(await q(db,"SELECT l.* FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE substr(o.created,1,10)>=? AND substr(o.created,1,10)<=? AND o.demo=0",from,to).all()).results;
+  const os=(await q(db,"SELECT * FROM orders WHERE substr(created,1,10)>=? AND substr(created,1,10)<=?",from,to).all()).results.map(({details,...o})=>({...o,details:parseCosts(details)}));
+  const ls=(await q(db,"SELECT l.* FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE substr(o.created,1,10)>=? AND substr(o.created,1,10)<=?",from,to).all()).results;
   const es=(await q(db,'SELECT * FROM expenses WHERE spent_on>=? AND spent_on<=? ORDER BY spent_on DESC',from,to).all()).results;
-  const testRows=(await q(db,"SELECT id,currency,total,paid,created FROM orders WHERE substr(created,1,10)>=? AND substr(created,1,10)<=? AND demo=1 ORDER BY created DESC",from,to).all()).results;
+  const testRows=os.filter(testOrder).sort((a,b)=>b.created.localeCompare(a.created));
   const testPurchases=Object.fromEntries(['EUR','XOF'].map(currency=>{const rows=testRows.filter(o=>o.currency===currency);return [currency,{count:rows.length,total:rows.reduce((sum,o)=>sum+o.total,0),lastAt:rows[0]?.created||null,lastId:rows[0]?.id||null}]}));
   return reply({EUR:financeSummary(os,ls,es,'EUR'),XOF:financeSummary(os,ls,es,'XOF'),expenses:es,testPurchases});
  }

@@ -13,6 +13,7 @@ export function refundedOrder(o){
  const details=parseCosts(o?.details),request=details.returnRequest||o?.returnPolicy?.request;
  return o?.returnStatus==='Remboursé'||request?.status==='Remboursé';
 }
+export function testOrder(o){return !!o?.demo||String(o?.customer||'').trim().toLocaleLowerCase('fr')==='test'||o?.details?.paymentTest===true}
 export function cancellationWindow(o,now=Date.now()){
  const deadline=Date.parse(o.created)+86400000;
  const eligible=Number.isFinite(deadline)&&now<deadline&&!o.paid&&['Nouvelle','Adresse à confirmer','Validée','Préparation'].includes(o.status);
@@ -33,7 +34,7 @@ export function returnWindow(o,now=Date.now()){
  return {eligible,deadline:deadline?.toISOString()||null,days:o.country==='CI'?'10 jours ouvrables':'14 jours calendaires',request,reason};
 }
 export function managementRisks(orders,products=[],now=Date.now()){
- const real=orders.filter(o=>!o.demo),active=o=>!['Livrée','Annulée','Rejetée'].includes(o.status);
+ const real=orders.filter(o=>!testOrder(o)),active=o=>!['Livrée','Annulée','Rejetée'].includes(o.status);
  const days=o=>Math.max(0,Math.floor((now-Date.parse(o.statusChangedAt||o.details?.statusChangedAt||o.created))/86400000));
  const stalled=real.filter(o=>active(o)&&days(o)>=3).map(o=>({...o,stalledDays:days(o)}));
  const awaiting=real.filter(o=>['Nouvelle','Adresse à confirmer'].includes(o.status));
@@ -51,7 +52,7 @@ export function orderFigures(order,lines){
  return {purchase,transport,delivery,merchandiseMargin,margin:cancelledOrder(order)||refundedOrder(order)||merchandiseMargin==null||delivery==null?null:merchandiseMargin+order.shipping-delivery};
 }
 export function activityReport(orders,filters={},generatedAt=new Date().toISOString()){
- const rows=orders.filter(o=>!o.demo),currencies=filters.currency?[filters.currency]:['EUR','XOF'];
+ const rows=orders.filter(o=>!testOrder(o)),currencies=filters.currency?[filters.currency]:['EUR','XOF'];
  const summaries=Object.fromEntries(currencies.map(currency=>{
   const selected=rows.filter(o=>o.currency===currency),active=selected.filter(o=>!cancelledOrder(o)&&!refundedOrder(o));
   const sum=list=>list.reduce((s,o)=>s+o.total,0);
@@ -60,7 +61,7 @@ export function activityReport(orders,filters={},generatedAt=new Date().toISOStr
  return {generatedAt,filters,orders:rows,summaries};
 }
 export function financeSummary(orders,lines,expenses,currency){
- const relevant=orders.filter(o=>o.currency===currency&&!o.demo),active=relevant.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)),delivered=active.filter(o=>o.status==='Livrée');
+ const relevant=orders.filter(o=>o.currency===currency&&!testOrder(o)),active=relevant.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)),delivered=active.filter(o=>o.status==='Livrée');
  let knownMargin=0,incomplete=0;
  for(const o of delivered){const items=lines.filter(l=>l.order_id===o.id);let costs=0,missing=o.delivery_cost===null||o.delivery_cost===undefined||!items.length;
  for(const l of items){const c=parseCosts(l.costs);if(c.purchase==null||c.transport==null)missing=true;else costs+=(c.purchase+c.transport)*l.quantity}

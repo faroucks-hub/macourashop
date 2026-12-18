@@ -374,14 +374,16 @@ test('Sécurité admin : les anciens en-têtes oai ne donnent aucun accès',asyn
  const res=await worker.fetch(new Request(ORIGIN+'/api/admin/finances',{headers}),t.env);
  assert.equal(res.status,403);
 });
-test('Finance : un paiement test est visible séparément sans gonfler les recettes',async()=>{
- const t=await ready();await t.call('/api/admin/demo','POST',{});
- const demo=(await t.call('/api/admin/data')).data.products.find(p=>p.demo),created=await t.call('/api/orders','POST',order(demo.variants[0]));
- assert.equal(created.status,201);assert.equal(created.data.demo,1);
+test('Finance : un achat nommé Test est visible séparément sans gonfler les recettes ni la vue d’ensemble',async()=>{
+ const t=await ready(),created=await t.call('/api/orders','POST',order(t.v,{customer:'Test'}),'client');
+ assert.equal(created.status,201);assert.equal(created.data.demo,0);
+ t.sqlite.prepare("UPDATE orders SET status='Livrée',paid=1 WHERE id=?").run(created.data.id);
  const finance=(await t.call('/api/admin/finances')).data;
  assert.equal(finance.XOF.received,0);assert.equal(finance.XOF.ordered,0);
  assert.equal(finance.testPurchases.XOF.count,1);assert.equal(finance.testPurchases.XOF.total,45000);
  assert.equal(finance.testPurchases.XOF.lastId,created.data.id);assert.ok(finance.testPurchases.XOF.lastAt);
+ const report=(await t.call('/api/admin/report')).data;
+ assert.equal(report.orders.length,0);assert.equal(report.summaries.XOF.received,0);
 });
 test('Sécurité commandes : limitation par cliente et IP avant épuisement du stock',async()=>{
  const t=await ready();t.sqlite.prepare('UPDATE variants SET stock=20').run();
