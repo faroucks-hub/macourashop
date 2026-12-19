@@ -280,6 +280,22 @@ button,a,summary,input,select,textarea{touch-action:manipulation}
 /* An empty test summary does not belong in the real-activity dashboard. */
 .finance-workspace .finance-test-control.is-empty{display:none}
 
+/* One visual language for the Overview and Finance counters. Colour carries
+   meaning, while typography and spacing stay identical across both modules. */
+.admin .management-metrics .metric-card{position:relative;overflow:hidden;border-color:var(--manager-line,#e2d9dd);background:#fff;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
+.admin .management-metrics .metric-card::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;background:var(--metric-accent)}
+.admin .management-metrics .metric-card span{font:500 .875rem/1.4 Inter,ui-sans-serif,system-ui,sans-serif;color:var(--manager-muted,var(--muted))}
+.admin .management-metrics .metric-card b{font:650 clamp(1.5rem,2.2vw,1.875rem)/1.25 Inter,ui-sans-serif,system-ui,sans-serif!important;color:var(--metric-ink);font-variant-numeric:tabular-nums;letter-spacing:-.025em;margin:12px 0!important}
+.admin .management-metrics .metric-card small{font:400 .8125rem/1.45 Inter,ui-sans-serif,system-ui,sans-serif!important;color:var(--manager-muted,var(--muted))}
+.metric-positive{--metric-accent:#2f7d57;--metric-ink:#245f45;background:linear-gradient(90deg,#edf8f2 0,#fff 34%)!important}
+.metric-pending{--metric-accent:#c38a2d;--metric-ink:#825a18;background:linear-gradient(90deg,#fff8e8 0,#fff 34%)!important}
+.metric-neutral{--metric-accent:#65758b;--metric-ink:#34465d;background:linear-gradient(90deg,#f1f5f9 0,#fff 34%)!important}
+.metric-negative{--metric-accent:#b33b4b;--metric-ink:#922d3b;background:linear-gradient(90deg,#fff0f2 0,#fff 34%)!important}
+.admin .payment-date-action{background:#9a6518;color:#fff;border-color:#9a6518;font-weight:700;box-shadow:0 5px 14px #9a651826}
+.admin .payment-date-action:hover{background:#7d5011;border-color:#7d5011}
+.admin .payment-date-action:focus-visible{outline-color:#d7a34f}
+.admin .finance-payment-action{display:block;width:100%;margin:14px 0 4px;padding:14px 18px;text-align:center;font-size:.875rem}
+
 .account-methods{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
 .account-methods a[aria-current="page"]{background:#681f3d;color:white}
 .account-google{display:flex;justify-content:center;width:100%;text-align:center}
