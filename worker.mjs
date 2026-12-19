@@ -124,7 +124,26 @@ async function stockData(db){
   COALESCE((SELECT SUM(l.quantity) FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE l.variant_id=v.id AND o.demo=0 AND o.status NOT IN ('Livrée','Annulée','Rejetée')),0) AS reserved,
   COALESCE((SELECT SUM(m.unusable_delta) FROM inventory_movements m WHERE m.variant_id=v.id),0) AS unusable
   FROM variants v JOIN products p ON p.id=v.product_id WHERE p.demo=0 ORDER BY p.name,v.size,v.color`).all()).results;
- const movements=(await q(db,`SELECT m.*,p.name,v.size,v.color FROM inventory_movements m JOIN variants v ON v.id=m.variant_id JOIN products p ON p.id=v.product_id ORDER BY m.created DESC LIMIT 500`).all()).results;
+ const manual=(await q(db,`SELECT m.*,p.name,v.size,v.color,
+  CASE m.type WHEN 'unusable' THEN 0 WHEN 'restore' THEN 0 WHEN 'discard' THEN -m.quantity ELSE m.available_delta END AS physical_delta,
+  NULL AS order_id
+  FROM inventory_movements m JOIN variants v ON v.id=m.variant_id JOIN products p ON p.id=v.product_id`).all()).results;
+ const reservations=(await q(db,`SELECT 'order-'||o.id||'-'||l.id AS id,l.variant_id,'order_reserved' AS type,l.quantity,-l.quantity AS available_delta,0 AS unusable_delta,
+  NULL AS expected_physical,NULL AS counted_physical,'' AS supplier,'Commande '||o.id AS note,NULL AS currency,NULL AS unit_cost,o.created,
+  p.name,v.size,v.color,0 AS physical_delta,o.id AS order_id
+  FROM orders o JOIN order_lines l ON l.order_id=o.id JOIN variants v ON v.id=l.variant_id JOIN products p ON p.id=v.product_id
+  WHERE o.demo=0`).all()).results;
+ const lifecycle=(await q(db,`SELECT 'event-'||e.id||'-'||l.id AS id,l.variant_id,
+  CASE WHEN e.status IN ('Annulée','Rejetée') THEN 'order_restored' WHEN e.status='Livrée' THEN 'order_delivered' ELSE 'return_received' END AS type,
+  l.quantity,
+  CASE WHEN e.status IN ('Annulée','Rejetée') OR e.note LIKE 'Retour reçu%' THEN l.quantity ELSE 0 END AS available_delta,
+  0 AS unusable_delta,NULL AS expected_physical,NULL AS counted_physical,'' AS supplier,
+  CASE WHEN e.note LIKE 'Retour reçu%' THEN e.note ELSE e.status||' · commande '||o.id END AS note,NULL AS currency,NULL AS unit_cost,e.created,
+  p.name,v.size,v.color,
+  CASE WHEN e.status='Livrée' THEN -l.quantity WHEN e.note LIKE 'Retour reçu%' THEN l.quantity ELSE 0 END AS physical_delta,o.id AS order_id
+  FROM order_events e JOIN orders o ON o.id=e.order_id JOIN order_lines l ON l.order_id=o.id JOIN variants v ON v.id=l.variant_id JOIN products p ON p.id=v.product_id
+  WHERE o.demo=0 AND (e.status IN ('Annulée','Rejetée','Livrée') OR e.note LIKE 'Retour reçu%')`).all()).results;
+ const movements=[...manual,...reservations,...lifecycle].sort((a,b)=>String(b.created).localeCompare(String(a.created))).slice(0,500);
  return {rows:rows.map(r=>({...r,physical:r.available+r.reserved+r.unusable})),movements};
 }
 export async function handleApi(req,env,identityProvider=customerIdentity){

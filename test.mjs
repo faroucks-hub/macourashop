@@ -56,6 +56,15 @@ test('Commande sans compte : secret, idempotence, suivi et annulation sans doubl
  assert.equal(t.sqlite.prepare('SELECT stock FROM variants WHERE id=?').get(t.v.id).stock,t.v.stock);
  assert.equal(current.lines[0].costs,undefined);assert.equal(current.user_id,undefined);
 });
+test('Stock : commandes, livraison et annulation apparaissent dans les mouvements',async()=>{
+ const t=await ready(),first=(await t.call('/api/orders','POST',order(t.v),'client')).data;
+ let stock=(await t.call('/api/admin/stock')).data;
+ let moves=stock.movements.filter(m=>m.order_id===first.id);assert.equal(moves.length,1);assert.equal(moves[0].type,'order_reserved');assert.equal(moves[0].available_delta,-1);assert.equal(moves[0].physical_delta,0);
+ for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:first.id,status,paid:status==='Livrée',paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200);
+ stock=(await t.call('/api/admin/stock')).data;moves=stock.movements.filter(m=>m.order_id===first.id);assert.ok(moves.some(m=>m.type==='order_delivered'&&m.physical_delta===-1));
+ const second=(await t.call('/api/orders','POST',order(t.v),'other')).data;assert.equal((await t.call('/api/admin/order','PATCH',{id:second.id,status:'Annulée',paid:false,note:'Annulation test'})).status,200);
+ stock=(await t.call('/api/admin/stock')).data;moves=stock.movements.filter(m=>m.order_id===second.id);assert.ok(moves.some(m=>m.type==='order_restored'&&m.available_delta===1));
+});
 test('Annulation cliente : refus hors délai, tiers et commande encaissée',async()=>{
  const t=await ready(),o=(await t.call('/api/orders','POST',order(t.v),'client')).data,path='/api/order/'+o.id+'/cancel';
  assert.equal((await t.call(path,'POST',{},'other')).status,404);
