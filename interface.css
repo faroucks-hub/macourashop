@@ -291,6 +291,7 @@ button,a,summary,input,select,textarea{touch-action:manipulation}
 .metric-pending{--metric-accent:#c38a2d}
 .metric-neutral{--metric-accent:#a4a0a2}
 .metric-brand{--metric-accent:var(--plum)}
+.metric-result{--metric-accent:#315d80}
 .metric-negative{--metric-accent:#b33b4b}
 .admin .payment-date-action{background:#9a6518;color:#fff;border-color:#9a6518;font-weight:700;box-shadow:0 5px 14px #9a651826}
 .admin .payment-date-action:hover{background:#7d5011;border-color:#7d5011}
