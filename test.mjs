@@ -1064,3 +1064,75 @@ test('Rapports ventilés : pays, canal, articles, avances et devises séparés',
  const data=activityReport(orders),b=data.breakdowns;assert.deepEqual(b.XOF.countries,[{name:'CI',orders:1,total:10000,received:3000,outstanding:7000}]);assert.equal(b.XOF.channels[0].name,'site');assert.deepEqual(b.XOF.products,[{name:'Robe',quantity:2,gross:8000}]);assert.equal(b.EUR.countries[0].total,5000);
  const workbook=activityWorkbook({...data,orders:[]});assert.equal(workbook.getWorksheet('Pays XOF').getCell('D2').value,3000);assert.equal(workbook.getWorksheet('Articles EUR').getCell('C2').value,50);
 });
+
+test('Stock multipays : migration non affectée, transferts et pays de préparation',async()=>{
+ const t=await ready(),id=t.v.id,base={variantId:id,note:'Affectation physique confirmée'},transfer=(from,to,quantity,extra={})=>({key:crypto.randomUUID(),...base,from,to,quantity,...extra});
+ const buckets=async()=>{const data=(await t.call('/api/admin/stock')).data,row=data.rows.find(r=>r.variant_id===id);assert.equal(row.available,row.locations.reduce((n,l)=>n+l.available,0));assert.equal(row.physical,row.locations.reduce((n,l)=>n+l.physical,0));return Object.fromEntries(row.locations.map(l=>[l.country,l]))};
+ let b=await buckets();assert.equal(b.UNASSIGNED.available,2);assert.equal(b.FR.available,0);
+ const first=transfer('UNASSIGNED','FR',1);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',first,'client')).status,403);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',first)).status,201);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',first)).status,200);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',{...first,quantity:2})).status,409);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',transfer('UNASSIGNED','CI',2))).status,409);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',transfer('UNASSIGNED','CI',1))).status,201);
+ b=await buckets();assert.equal(b.UNASSIGNED.available,0);assert.equal(b.FR.available,1);assert.equal(b.CI.available,1);
+ let cfg=(await t.call('/api/bootstrap')).data.settings;
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockByCountry:true,stockRoutes:{CI:'FR'}})).status,200);
+ const res=await t.call('/api/orders','POST',order(t.v,{settingsRevision:2}),'client');assert.equal(res.status,201,JSON.stringify(res.data));
+ const o=res.data;assert.equal(o.lines[0].stock_location,undefined);assert.equal(t.sqlite.prepare('SELECT stock_location FROM order_lines WHERE order_id=?').get(o.id).stock_location,'FR');
+ b=await buckets();assert.equal(b.FR.available,0);assert.equal(b.FR.reserved,1);assert.equal(b.CI.available,1);
+ assert.equal((await t.call('/api/orders','POST',order(t.v,{settingsRevision:2}),'client')).status,409);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',transfer('FR','CI',1))).status,409);
+ cfg=(await t.call('/api/bootstrap')).data.settings;
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockRoutes:{CI:'CI'}})).status,200);
+ assert.equal((await t.call('/api/order/'+o.id+'/cancel','POST',{},'client')).status,200);
+ b=await buckets();assert.equal(b.FR.available,1);assert.equal(b.FR.reserved,0);assert.equal(b.CI.available,1);
+ const product=(await t.call('/api/admin/data')).data.products.find(p=>p.id===t.p.id);
+ assert.equal((await t.call('/api/admin/product','POST',{...product,variants:product.variants.map(v=>({...v,stock:1}))})).status,409);
+});
+
+test('Stock multipays : vente sociale, retour et inventaire par emplacement',async()=>{
+ const t=await ready(),id=t.v.id,base={variantId:id,note:'Contrôle physique local'},move=(location,type,quantity,extra={})=>t.call('/api/admin/stock/movement','POST',{...base,location,type,quantity,...extra});
+ assert.equal((await move('CI','entry',3)).status,201);
+ assert.equal((await move('CI','unusable',1)).status,201);
+ assert.equal((await move('FR','restore',1)).status,409);
+ assert.equal((await move('CI','restore',1)).status,201);
+ const cfg=(await t.call('/api/bootstrap')).data.settings;assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockByCountry:true})).status,200);
+ const social=await t.call('/api/admin/social-order','POST',{source:'whatsapp',zone:'ci',customer:'Cliente recette',phone:'+000123456789',city:'Abidjan',neighborhood:'Cocody',address:'Adresse fictive',items:[{id,qty:1}],key:crypto.randomUUID()});
+ assert.equal(social.status,201,JSON.stringify(social.data));const o=social.data;assert.equal(o.lines[0].stock_location,'CI');
+ for(const status of ['Validée','Préparation','Expédiée','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:false,paymentPrerequisiteVerified:true})).status,200);
+ // Initiate return through normal customer path for a second site order; social return stays under manager control.
+ const site=await t.call('/api/orders','POST',order(t.v,{settingsRevision:2}),'client');assert.equal(site.status,201);
+ for(const status of ['Validée','Préparation','Expédiée','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:site.data.id,status,paid:false,paymentPrerequisiteVerified:true})).status,200);
+ const ret={reason:'Taille inadaptée',condition:'Article intact',confirmed:true};
+ assert.equal((await t.call('/api/order/'+site.data.id+'/return','POST',ret,'client')).status,200);
+ assert.equal((await t.call('/api/admin/return','PATCH',{id:site.data.id,action:'approve',note:'Contrôlé'})).status,200);
+ assert.equal((await t.call('/api/admin/return','PATCH',{id:site.data.id,action:'receive',note:'Reçu en stock CI'})).status,200);
+ assert.equal((await t.call('/api/admin/return','PATCH',{id:site.data.id,action:'receive',note:'Double retour'})).status,409);
+ let row=(await t.call('/api/admin/stock')).data.rows[0],ci=row.locations.find(l=>l.country==='CI');assert.equal(ci.available,2);assert.equal(ci.reserved,0);assert.equal(row.available,4);
+ assert.equal((await move('CI','inventory',undefined,{countedPhysical:1})).status,201);
+ row=(await t.call('/api/admin/stock')).data.rows[0];assert.equal(row.locations.find(l=>l.country==='CI').available,1);assert.equal(row.locations.find(l=>l.country==='UNASSIGNED').available,2);assert.equal(row.available,3);
+});
+
+test('Stock multipays : une ancienne réservation revient dans le non-affecté après activation',async()=>{
+ const t=await ready(),res=await t.call('/api/orders','POST',order(t.v),'client');assert.equal(res.status,201);
+ const cfg=(await t.call('/api/bootstrap')).data.settings;assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockByCountry:true})).status,200);
+ assert.equal((await t.call('/api/order/'+res.data.id+'/cancel','POST',{},'client')).status,200);
+ const row=(await t.call('/api/admin/stock')).data.rows[0];assert.equal(row.locations.find(l=>l.country==='UNASSIGNED').available,2);assert.equal(row.locations.find(l=>l.country==='CI').available,0);
+});
+
+test('Stock multipays : transferts concurrents ne créent pas de pièces',async()=>{
+ const t=await ready(),make=to=>({key:crypto.randomUUID(),variantId:t.v.id,from:'UNASSIGNED',to,quantity:2,note:'Transfert simultané de recette'});
+ const results=await Promise.all([t.call('/api/admin/stock/transfer','POST',make('FR')),t.call('/api/admin/stock/transfer','POST',make('CI'))]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+ const row=(await t.call('/api/admin/stock')).data.rows[0];assert.equal(row.available,2);assert.equal(row.locations.reduce((n,l)=>n+l.available,0),2);assert.equal(row.locations.find(l=>l.country==='UNASSIGNED').available,0);
+});
+
+test('Stock multipays : le calculateur client refuse une destination sans stock mais accepte un pays de préparation configuré',async()=>{
+ const t=await ready(),source=(await readFile('app.js','utf8')).replace(/^import .*\n/gm,'').split("$('#cartBtn').onclick=openCart;")[0];
+ const nodes=new Map(),get=s=>{if(!nodes.has(s))nodes.set(s,{value:'',innerHTML:'',classList:{toggle(){},add(){},remove(){}},querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}});return nodes.get(s)};
+ const context={document:{querySelector:get,querySelectorAll:()=>[]},localStorage:{getItem(){}},Intl,setTimeout(){},effectivePrice,ORDER_TRANSITIONS,STANDARD_SIZES,DEFAULT_COLORS};
+ runInNewContext(source+'\nstate={settings:{stockByCountry:true,stockRoutes:{SN:"FR"}},products:[{id:"p",name:"Robe",eur:1000,xof:10000,variants:[{id:"v",stock:3,stockByLocation:{FR:2,CI:1,UNASSIGNED:0}}]}]};cart=[{id:"v",qty:2}];this.sn=checkoutStockIssue({country:"SN"});this.ci=checkoutStockIssue({country:"CI"});this.tg=checkoutStockIssue({country:"TG"});state.settings.stockByCountry=false;this.legacy=checkoutStockIssue({country:"CI"});',context);
+ assert.equal(context.sn,'');assert.match(context.ci,/Stock insuffisant/);assert.match(context.tg,/Stock insuffisant/);assert.match(context.legacy,/Stock insuffisant/);
+});

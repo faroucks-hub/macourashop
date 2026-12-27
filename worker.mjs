@@ -11,7 +11,7 @@ const CATEGORIES=['Robes','Jupes','Tuniques','Ensembles','Pantalons','Chemises',
 const COUNTRIES=['FR','CI','SN','BJ','BF','ML','NE','TG','GW'];
 const SOCIAL_SOURCES={tiktok:'TikTok',whatsapp:'WhatsApp',instagram:'Instagram',facebook:'Facebook',phone:'Téléphone',direct:'Vente directe'};
 const CONFIRMED_TEST_PRODUCTS=['3945d6c8-4815-41f5-9b55-9472e8739873','84c3fcab-50b0-4efe-b7a1-4284c0be1499','e8e14ef4-2a5f-4aac-a714-fc3f34552e5f'];
-const defaults={checkout:CHECKOUT_DEFAULTS,payments:PAYMENT_DEFAULTS,colors:DEFAULT_COLORS,zones:[],promotions:[],social:{instagram:'',facebook:'',tiktok:'',whatsapp:''},merchant:{legalName:'',address:'',email:'',phone:'',registration:'',returnAddress:''}};
+const defaults={stockByCountry:false,stockRoutes:{},checkout:CHECKOUT_DEFAULTS,payments:PAYMENT_DEFAULTS,colors:DEFAULT_COLORS,zones:[],promotions:[],social:{instagram:'',facebook:'',tiktok:'',whatsapp:''},merchant:{legalName:'',address:'',email:'',phone:'',registration:'',returnAddress:''}};
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status})};
 const str=(x,min=1,max=200)=>{if(typeof x!=='string'||x.trim().length<min||x.trim().length>max)fail('Champ invalide ou incomplet.');return x.trim()};
 const num=(x,max=100000000)=>{if(!Number.isSafeInteger(x)||x<0||x>max)fail('Montant ou quantité invalide.');return x};
@@ -30,7 +30,31 @@ async function json(req){if(!req.headers.get('content-type')?.includes('applicat
 function reply(data,status=200){return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}})}
 function storedImages(p){const images=JSON.parse(p.images||'[]');return images.length?images:p.image?[p.image]:[]}
 function validatePromotions(raw){if(!Array.isArray(raw)||raw.length>40)fail('Liste de promotions invalide.');const ids=new Set();return raw.map(c=>{const id=str(c.id,1,80);if(ids.has(id))fail('Promotion en double.');ids.add(id);const type=str(c.type);if(!['fixed_price','product_percent','quantity_percent','buy_get','shipping'].includes(type))fail('Type de promotion inconnu.');const target=['all','category','products'].includes(c.target)?c.target:'all',title=str(c.title,2,80),currency=['ALL','EUR','XOF'].includes(c.currency)?c.currency:'ALL',start=str(c.start||'',0,10),end=str(c.end||'',0,10);if(start&&!/^\d{4}-\d{2}-\d{2}$/.test(start)||end&&!/^\d{4}-\d{2}-\d{2}$/.test(end)||start&&end&&start>end)fail('Période de promotion invalide.');const percent=['buy_get','fixed_price'].includes(type)?0:num(Number(c.percent||0),100),minQty=num(Number(c.minQty||0),20),buyQty=num(Number(c.buyQty||0),20),freeQty=num(Number(c.freeQty||0),20),priceEUR=num(Number(c.priceEUR||0)),priceXOF=num(Number(c.priceXOF||0));if(['product_percent','quantity_percent'].includes(type)&&(!percent||percent>100))fail('Indiquez une réduction entre 1 et 100 %.');if(type==='fixed_price'&&!priceEUR&&!priceXOF)fail('Indiquez au moins un prix spécial.');if(type==='quantity_percent'&&minQty<2)fail('La réduction par quantité commence à 2 articles.');if(type==='buy_get'&&(!buyQty||!freeQty||buyQty+freeQty>20))fail('Quantités offertes invalides.');const productIds=target==='products'?[...new Set((c.productIds||[]).map(x=>str(x)))]:[],category=target==='category'?str(c.category):'';if(target==='products'&&!productIds.length)fail('Sélectionnez au moins un produit.');if(target==='category'&&!CATEGORIES.includes(category))fail('Catégorie de promotion invalide.');const countries=type==='shipping'?[...new Set((c.countries||[]).filter(x=>COUNTRIES.includes(x)))]:[];if(type==='shipping'&&!c.freeShipping&&(!percent||percent>100))fail('Indiquez la réduction de livraison.');return {id,title,type,target,category,productIds,currency,start,end,active:!!c.active,percent,minQty,buyQty,freeQty,priceEUR,priceXOF,freeShipping:!!c.freeShipping,minSubtotal:num(Number(c.minSubtotal||0)),countries};})}
-async function catalogue(db,admin=false){const ps=(await q(db,`SELECT * FROM products ${admin?'':'WHERE active=1 AND demo=0'} ORDER BY created DESC`).all()).results;const vs=(await q(db,'SELECT * FROM variants').all()).results;return ps.map(({costs,...p})=>({...p,...(admin?{costs:parseCosts(costs)}:{}),images:storedImages(p),merchandising:JSON.parse(p.merchandising||'{}'),variants:vs.filter(v=>v.product_id===p.id)}))}
+const UNASSIGNED='UNASSIGNED';
+const inventoryLocation=country=>{if(country!==UNASSIGNED&&!COUNTRIES.includes(country))fail('Emplacement de stock invalide.');return country};
+const guard=db=>q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID());
+function stockBuckets(v,locations){
+ const assigned=locations.filter(l=>l.variant_id===v.id);
+ return Object.fromEntries([[UNASSIGNED,v.stock-assigned.reduce((n,l)=>n+l.available,0)],...assigned.map(l=>[l.country,l.available])]);
+}
+async function stockAvailability(db,variant,location){
+ const all=(await q(db,'SELECT variant_id,country,available FROM stock_locations WHERE variant_id=?',variant.id).all()).results;
+ const buckets=stockBuckets(variant,all);return buckets[location]||0;
+}
+function allocatedDelta(db,variantId,location,delta){
+ if(location===UNASSIGNED||!delta)return [];
+ if(delta>0)return [q(db,'INSERT INTO stock_locations(id,variant_id,country,available) VALUES(?,?,?,?) ON CONFLICT(variant_id,country) DO UPDATE SET available=stock_locations.available+excluded.available',crypto.randomUUID(),variantId,location,delta)];
+ return [q(db,'UPDATE stock_locations SET available=available+? WHERE variant_id=? AND country=? AND available+?>=0',delta,variantId,location,delta),guard(db)];
+}
+// Every allocation change first locks the aggregate variant row and checks its version.
+function changeStock(db,variant,location,delta){
+ return [q(db,'UPDATE variants SET stock=stock+?,stock_revision=stock_revision+1 WHERE id=? AND stock_revision=? AND stock+?>=0',delta,variant.id,variant.stock_revision,delta),guard(db),...allocatedDelta(db,variant.id,location,delta)];
+}
+// Restoring an order is additive; old lines are deliberately unassigned.
+function restoreStock(db,line){
+ return [q(db,'UPDATE variants SET stock=stock+?,stock_revision=stock_revision+1 WHERE id=?',line.quantity,line.variant_id),guard(db),...allocatedDelta(db,line.variant_id,line.stock_location||UNASSIGNED,line.quantity)];
+}
+async function catalogue(db,admin=false){const ps=(await q(db,`SELECT * FROM products ${admin?'':'WHERE active=1 AND demo=0'} ORDER BY created DESC`).all()).results;const vs=(await q(db,'SELECT * FROM variants').all()).results,locations=(await q(db,'SELECT variant_id,country,available FROM stock_locations').all()).results;return ps.map(({costs,...p})=>({...p,...(admin?{costs:parseCosts(costs)}:{}),images:storedImages(p),merchandising:JSON.parse(p.merchandising||'{}'),variants:vs.filter(v=>v.product_id===p.id).map(({stock_revision,...v})=>({...v,stockByLocation:stockBuckets(v,locations)}))}))}
 async function configuration(db){const row=await q(db,'SELECT * FROM settings WHERE id=1').first();const cfg=row?{...defaults,...JSON.parse(row.data),revision:row.revision}:{...defaults,revision:0};cfg.payments=configuredPayments(cfg.payments);cfg.zones=(cfg.zones||[]).map(z=>({...z,city:zoneCity(z),cod:cfg.commercialSetupVersion===2&&z.cod===true,confirmed:z.confirmed!==false}));return cfg}
 async function cleanupConfirmedTestCatalogue(db,env){
  const products=(await q(db,'SELECT id,name,images,image FROM products WHERE id IN (?,?,?)',...CONFIRMED_TEST_PRODUCTS).all()).results;
@@ -51,10 +75,12 @@ if(typeof checkout.enabled!=='boolean'||typeof checkout.quoteRequestsEnabled!=='
 if(typeof checkout.addressEnabled!=='boolean'||typeof checkout.whatsappContactEnabled!=='boolean'||(!checkout.addressEnabled&&!checkout.whatsappContactEnabled))fail('Activez au moins une façon de préciser l’adresse.');
 delete checkout.whatsappEnabled;delete checkout.whatsappNumber;
 num(checkout.minimumEUR);num(checkout.minimumXOF);checkout.confirmationMessage=str(checkout.confirmationMessage,0,500);
-return {commercialSetupVersion:2,zones,social,merchant,colors,checkout,payments,promotions:validatePromotions(b.promotions||[])};}
+if(b.stockByCountry!==undefined&&typeof b.stockByCountry!=='boolean')fail('Réglage de stock invalide.');
+const stockRoutes=b.stockRoutes??{};if(!stockRoutes||Array.isArray(stockRoutes)||typeof stockRoutes!=='object'||Object.entries(stockRoutes).some(([dest,source])=>!COUNTRIES.includes(dest)||!COUNTRIES.includes(source)))fail('Routage du stock invalide.');
+return {commercialSetupVersion:2,stockByCountry:b.stockByCountry===true,stockRoutes,zones,social,merchant,colors,checkout,payments,promotions:validatePromotions(b.promotions||[])};}
 async function orderDetail(db,id,admin=false){
  const o=await q(db,'SELECT * FROM orders WHERE id=?',id).first();if(!o)return null;
- const lines=(await q(db,'SELECT * FROM order_lines WHERE order_id=?',id).all()).results.map(({costs,...line})=>({...line,...(admin?{costs:parseCosts(costs)}:{})}));
+ const lines=(await q(db,'SELECT * FROM order_lines WHERE order_id=?',id).all()).results.map(({costs,stock_location,...line})=>({...line,...(admin?{stock_location,costs:parseCosts(costs)}:{})}));
  const events=(await q(db,'SELECT status,note,created FROM order_events WHERE order_id=? ORDER BY created',id).all()).results;
  const details=JSON.parse(o.details||'{}'),{internalCostCorrections,paymentLedger,commercialHistory,...publicDetails}=details;let lastStatus=null,changed=o.created;for(const e of events){if(e.status!==lastStatus){changed=e.created;lastStatus=e.status}}
  const since=details.statusChangedAt||changed,days=Math.max(0,Math.floor((Date.now()-Date.parse(since))/86400000)),active=details.reminder&&!details.reminder.resolved;
@@ -66,7 +92,7 @@ async function cancelByCustomer(db,o){
  const window=cancellationWindow(o);if(!window.eligible)fail(window.reason||'Annulation indisponible.',409);
  const now=new Date().toISOString(),details={...o.details,statusChangedAt:now,cancelledBy:'customer',...(o.details.reminder?{reminder:{...o.details.reminder,resolved:now}}:{})};
  const statements=[q(db,"UPDATE orders SET status='Annulée',details=?,revision=revision+1 WHERE id=? AND revision=? AND paid=0 AND status=? AND julianday(created)>julianday(?,'-1 day')",JSON.stringify(details),o.id,o.revision,o.status,now),q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID())];
- for(const l of o.lines)statements.push(q(db,'UPDATE variants SET stock=stock+? WHERE id=?',l.quantity,l.variant_id));
+ for(const l of o.lines)statements.push(...restoreStock(db,l));
  statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',o.id));
  statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),o.id,'Annulée','Annulée par la cliente dans le délai de 24 heures.',now));
  try{await db.batch(statements)}catch{fail('La commande vient de changer. Actualisez le suivi avant de réessayer.',409)}
@@ -92,7 +118,7 @@ async function manageReturn(db,o,b){
  if(!allowed||!allowed.includes(current.status))fail('Cette action de retour n’est pas autorisée.',409);if(action==='refund'&&(Array.isArray(o.details.paymentLedger)||o.details.paymentMode==='agreement')&&paymentSummary(o).received>0)fail('Enregistrez le remboursement réel dans le registre avant de clôturer le retour.',409);if(action==='refuse'&&!note)fail('Indiquez le motif du refus.');
  const labels={approve:'Autorisé',refuse:'Refusé',receive:'Reçu',refund:'Remboursé'},status=labels[action],now=new Date().toISOString(),next={...current,status,updated:now,...(note?{note}:{})},details={...o.details,returnRequest:next};
  const statements=[q(db,'UPDATE orders SET details=?,revision=revision+1 WHERE id=? AND revision=?',JSON.stringify(details),o.id,o.revision),q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID())];
- if(action==='receive'){for(const l of o.lines)statements.push(q(db,'UPDATE variants SET stock=stock+? WHERE id=?',l.quantity,l.variant_id));statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',o.id))}
+ if(action==='receive'){for(const l of o.lines)statements.push(...restoreStock(db,l));statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',o.id))}
  statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),o.id,o.status,'Retour '+status.toLowerCase()+(note?' : '+note:''),now));try{await db.batch(statements)}catch{fail('La demande a été modifiée. Actualisez.',409)}return {ok:true};
 }
 function validateCosts(raw){const result={};for(const currency of ['EUR','XOF']){const v=raw?.[currency]||{};result[currency]={};for(const field of ['purchase','transport']){const n=v[field]??null;if(n!==null)num(n);result[currency][field]=n}}return result}
@@ -115,7 +141,7 @@ async function adminOrderRows(db,f){
  if(f.search){clauses.push("instr(lower(o.id||' '||o.customer||' '||o.phone),lower(?))>0");args.push(f.search)}
  const where=clauses.length?' WHERE '+clauses.join(' AND '):'';
  const orders=(await q(db,'SELECT o.id,o.customer,o.phone,o.country,o.zone,o.currency,o.subtotal,o.shipping,o.total,o.status,o.paid,o.demo,o.created,o.delivery_cost,o.details,'+STATUS_SINCE+' AS status_since FROM orders o'+where+' ORDER BY o.created DESC,o.id DESC',...args).all()).results;
- const lines=(await q(db,'SELECT l.id,l.order_id,l.name,l.size,l.color,l.price,l.quantity,l.costs FROM order_lines l JOIN orders o ON o.id=l.order_id'+where+' ORDER BY l.rowid',...args).all()).results;
+ const lines=(await q(db,'SELECT l.id,l.order_id,l.name,l.size,l.color,l.price,l.quantity,l.costs,l.stock_location FROM order_lines l JOIN orders o ON o.id=l.order_id'+where+' ORDER BY l.rowid',...args).all()).results;
  const grouped=new Map();for(const line of lines){if(!grouped.has(line.order_id))grouped.set(line.order_id,[]);grouped.get(line.order_id).push(line)}
  return orders.map(({details,...o})=>{const d=JSON.parse(details||'{}'),items=grouped.get(o.id)||[],full={...o,details:d};return {...o,shippingPending:!!d.shippingPending,paymentSummary:paymentSummary(full),returnStatus:d.returnRequest?.status||null,source:d.source||'site',proof:d.proof?{name:d.proof.name,type:d.proof.type,created:d.proof.created}:null,statusChangedAt:o.status_since,reminderActive:!!(d.reminder&&!d.reminder.resolved),location:{city:d.city||'',neighborhood:d.neighborhood||''},lines:items.map(l=>({...l,costs:parseCosts(l.costs)})),figures:orderFigures(full,items)}});
 }
@@ -130,7 +156,7 @@ async function stockData(db){
   FROM inventory_movements m JOIN variants v ON v.id=m.variant_id JOIN products p ON p.id=v.product_id`).all()).results;
  const reservations=(await q(db,`SELECT 'order-'||o.id||'-'||l.id AS id,l.variant_id,'order_reserved' AS type,l.quantity,-l.quantity AS available_delta,0 AS unusable_delta,
   NULL AS expected_physical,NULL AS counted_physical,'' AS supplier,'Commande '||o.id AS note,NULL AS currency,NULL AS unit_cost,o.created,
-  p.name,v.size,v.color,0 AS physical_delta,o.id AS order_id
+  p.name,v.size,v.color,0 AS physical_delta,o.id AS order_id,l.stock_location
   FROM orders o JOIN order_lines l ON l.order_id=o.id JOIN variants v ON v.id=l.variant_id JOIN products p ON p.id=v.product_id
   WHERE o.demo=0`).all()).results;
  const lifecycle=(await q(db,`SELECT 'event-'||e.id||'-'||l.id AS id,l.variant_id,
@@ -140,11 +166,16 @@ async function stockData(db){
   0 AS unusable_delta,NULL AS expected_physical,NULL AS counted_physical,'' AS supplier,
   CASE WHEN e.note LIKE 'Retour reçu%' THEN e.note ELSE e.status||' · commande '||o.id END AS note,NULL AS currency,NULL AS unit_cost,e.created,
   p.name,v.size,v.color,
-  CASE WHEN e.status='Livrée' THEN -l.quantity WHEN e.note LIKE 'Retour reçu%' THEN l.quantity ELSE 0 END AS physical_delta,o.id AS order_id
+  CASE WHEN e.status='Livrée' THEN -l.quantity WHEN e.note LIKE 'Retour reçu%' THEN l.quantity ELSE 0 END AS physical_delta,o.id AS order_id,l.stock_location
   FROM order_events e JOIN orders o ON o.id=e.order_id JOIN order_lines l ON l.order_id=o.id JOIN variants v ON v.id=l.variant_id JOIN products p ON p.id=v.product_id
   WHERE o.demo=0 AND (e.status IN ('Annulée','Rejetée','Livrée') OR e.note LIKE 'Retour reçu%')`).all()).results;
  const movements=[...manual,...reservations,...lifecycle].sort((a,b)=>String(b.created).localeCompare(String(a.created))).slice(0,500);
- return {rows:rows.map(r=>({...r,physical:r.available+r.reserved+r.unusable})),movements};
+ const allocations=(await q(db,'SELECT variant_id,country,available FROM stock_locations').all()).results;
+ const reservedBy=(await q(db,`SELECT l.variant_id,l.stock_location, SUM(l.quantity) AS value FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE o.demo=0 AND o.status NOT IN ('Livrée','Annulée','Rejetée') GROUP BY l.variant_id,l.stock_location`).all()).results;
+ const damagedBy=(await q(db,'SELECT variant_id,stock_location,SUM(unusable_delta) AS value FROM inventory_movements GROUP BY variant_id,stock_location').all()).results;
+ const transfers=(await q(db,'SELECT t.*,p.name,v.size,v.color FROM stock_transfers t JOIN variants v ON v.id=t.variant_id JOIN products p ON p.id=v.product_id ORDER BY t.created DESC LIMIT 500').all()).results;
+ const config=await configuration(db);
+ return {stockByCountry:config.stockByCountry===true,stockRoutes:config.stockRoutes||{},rows:rows.map(r=>{const available=stockBuckets({id:r.variant_id,stock:r.available},allocations),locations=[UNASSIGNED,...COUNTRIES].map(country=>{const a=available[country]||0,reserved=Number(reservedBy.find(v=>v.variant_id===r.variant_id&&v.stock_location===country)?.value||0),unusable=Number(damagedBy.find(v=>v.variant_id===r.variant_id&&v.stock_location===country)?.value||0);return {country,available:a,reserved,unusable,physical:a+reserved+unusable}});return {...r,physical:r.available+r.reserved+r.unusable,locations}}),movements,transfers};
 }
 export async function handleApi(req,env,identityProvider=customerIdentity){
  const url=new URL(req.url),path=url.pathname,db=env.DB;
@@ -241,15 +272,25 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
  if(path==='/api/admin/stock'&&req.method==='GET')return reply(await stockData(db));
  if(path==='/api/admin/stock/movement'&&req.method==='POST'){
   const b=await json(req),variantId=str(b.variantId),type=str(b.type),note=str(b.note,3,300),variant=await q(db,`SELECT v.*,p.name FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=? AND p.demo=0`,variantId).first();if(!variant)fail('Variante introuvable.',404);
-  const reserved=(await q(db,`SELECT COALESCE(SUM(l.quantity),0) AS value FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE l.variant_id=? AND o.status NOT IN ('Livrée','Annulée','Rejetée')`,variantId).first()).value;
-  const unusable=(await q(db,'SELECT COALESCE(SUM(unusable_delta),0) AS value FROM inventory_movements WHERE variant_id=?',variantId).first()).value;
+  const location=inventoryLocation(b.location||UNASSIGNED),available=await stockAvailability(db,variant,location);
+  const reserved=(await q(db,`SELECT COALESCE(SUM(l.quantity),0) AS value FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE l.variant_id=? AND l.stock_location=? AND o.demo=0 AND o.status NOT IN ('Livrée','Annulée','Rejetée')`,variantId,location).first()).value;
+  const unusable=(await q(db,'SELECT COALESCE(SUM(unusable_delta),0) AS value FROM inventory_movements WHERE variant_id=? AND stock_location=?',variantId,location).first()).value;
   let quantity=0,availableDelta=0,unusableDelta=0,expectedPhysical=null,countedPhysical=null;
-  if(type==='inventory'){countedPhysical=num(b.countedPhysical,100000);expectedPhysical=variant.stock+reserved+unusable;availableDelta=countedPhysical-expectedPhysical;quantity=Math.abs(availableDelta);if(!quantity)fail('Aucun écart à enregistrer.');}
+  if(type==='inventory'){countedPhysical=num(b.countedPhysical,100000);expectedPhysical=available+reserved+unusable;availableDelta=countedPhysical-expectedPhysical;quantity=Math.abs(availableDelta);if(!quantity)fail('Aucun écart à enregistrer.');}
   else{quantity=num(b.quantity,100000);if(!quantity)fail('La quantité doit être positive.');const rules={entry:[quantity,0],correction_add:[quantity,0],correction_remove:[-quantity,0],unusable:[-quantity,quantity],restore:[quantity,-quantity],discard:[0,-quantity]};if(!rules[type])fail('Type de mouvement invalide.');[availableDelta,unusableDelta]=rules[type]}
-  if(variant.stock+availableDelta<0)fail('Stock disponible insuffisant pour ce mouvement.',409);if(unusable+unusableDelta<0)fail('Stock inutilisable insuffisant pour ce mouvement.',409);
+  if(available+availableDelta<0)fail('Stock disponible insuffisant pour ce mouvement.',409);if(unusable+unusableDelta<0)fail('Stock inutilisable insuffisant pour ce mouvement.',409);
   let currency=null,unitCost=null,supplier='';if(type==='entry'){supplier=str(b.supplier||'',0,100);currency=['EUR','XOF'].includes(b.currency)?b.currency:null;if(b.unitCost!==null&&b.unitCost!==undefined&&b.unitCost!==''){unitCost=num(b.unitCost);if(!currency)fail('Sélectionnez la devise du coût.')}}
-  const id=crypto.randomUUID(),created=new Date().toISOString(),statements=[q(db,'UPDATE variants SET stock=stock+? WHERE id=? AND stock=? AND stock+?>=0',availableDelta,variantId,variant.stock,availableDelta),q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID()),q(db,'INSERT INTO inventory_movements(id,variant_id,type,quantity,available_delta,unusable_delta,expected_physical,counted_physical,supplier,note,currency,unit_cost,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,variantId,type,quantity,availableDelta,unusableDelta,expectedPhysical,countedPhysical,supplier,note,currency,unitCost,created),q(db,'UPDATE products SET revision=revision+1 WHERE id=?',variant.product_id)];
+  const id=crypto.randomUUID(),created=new Date().toISOString(),statements=[...changeStock(db,variant,location,availableDelta),q(db,'INSERT INTO inventory_movements(id,variant_id,type,quantity,available_delta,unusable_delta,expected_physical,counted_physical,supplier,note,currency,unit_cost,created,stock_location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,variantId,type,quantity,availableDelta,unusableDelta,expectedPhysical,countedPhysical,supplier,note,currency,unitCost,created,location),q(db,'UPDATE products SET revision=revision+1 WHERE id=?',variant.product_id)];
   try{await db.batch(statements)}catch{fail('Le stock vient de changer. Actualisez avant de recommencer.',409)}return reply({id,...await stockData(db)},201);
+ }
+ if(path==='/api/admin/stock/transfer'&&req.method==='POST'){
+  const b=await json(req),id=str(b.key,10,100),variantId=str(b.variantId),from=inventoryLocation(b.from),to=inventoryLocation(b.to),quantity=num(b.quantity,100000),note=str(b.note,3,300);
+  if(from===to||!quantity)fail('Origine, destination et quantité distinctes requises.');
+  const previous=await q(db,'SELECT * FROM stock_transfers WHERE id=?',id).first();if(previous){if(previous.variant_id!==variantId||previous.from_location!==from||previous.to_location!==to||previous.quantity!==quantity||previous.note!==note)fail('Identifiant de transfert déjà utilisé.',409);return reply({id,...await stockData(db)});}
+  const variant=await q(db,'SELECT v.* FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=? AND p.demo=0',variantId).first();if(!variant)fail('Variante introuvable.',404);
+  if(await stockAvailability(db,variant,from)<quantity)fail('Stock disponible insuffisant dans l’emplacement de départ.',409);
+  const statements=[q(db,'UPDATE variants SET stock_revision=stock_revision+1 WHERE id=? AND stock_revision=?',variantId,variant.stock_revision),guard(db),...allocatedDelta(db,variantId,from,-quantity),...allocatedDelta(db,variantId,to,quantity),q(db,'INSERT INTO stock_transfers(id,variant_id,from_location,to_location,quantity,note,created) VALUES(?,?,?,?,?,?,?)',id,variantId,from,to,quantity,note,new Date().toISOString()),q(db,'UPDATE products SET revision=revision+1 WHERE id=?',variant.product_id)];
+  try{await db.batch(statements)}catch{fail('Stock modifié simultanément : rechargez avant de réessayer.',409)}return reply({id,...await stockData(db)},201);
  }
  if(path==='/api/admin/social-order'&&req.method==='POST'){
   const b=await json(req),source=str(b.source);if(!SOCIAL_SOURCES[source])fail('Origine de commande invalide.');
@@ -257,7 +298,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const customerName=str(b.customer,2,100),phone=str(b.phone,6,30);if(!/^[+\d\s().-]+$/.test(phone)||phone.replace(/\D/g,'').length<6)fail('Numéro de téléphone invalide.');
   if(!Array.isArray(b.items)||!b.items.length||b.items.length>30)fail('Ajoutez au moins un article.');
   const cfg=await configuration(db),zone=cfg.zones.find(z=>z.id===b.zone&&z.enabled&&z.confirmed!==false);if(!zone||!matchingZones(cfg.zones,zone.country,b.city,b.neighborhood||zone.neighborhood).some(z=>z.id===zone.id))fail('La ville ou le quartier ne correspond pas à une zone de livraison active.');
-  const selected=[],seen=new Set();for(const line of b.items){str(line.id);if(seen.has(line.id))fail('Variante répétée.');seen.add(line.id);num(line.qty,20);if(line.qty<1)fail('Quantité invalide.');const p=await q(db,'SELECT v.*,p.name,p.eur,p.xof,p.active,p.demo,p.revision,p.merchandising,p.costs FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=?',line.id).first();if(!p||!p.active||p.demo||p.stock<line.qty)fail('Article indisponible ou stock insuffisant.',409);selected.push({...p,qty:line.qty,price:effectivePrice(p,zone.currency)})}
+  const stockLocation=cfg.stockByCountry?(cfg.stockRoutes?.[zone.country]||zone.country):UNASSIGNED;const selected=[],seen=new Set();for(const line of b.items){str(line.id);if(seen.has(line.id))fail('Variante répétée.');seen.add(line.id);num(line.qty,20);if(line.qty<1)fail('Quantité invalide.');const p=await q(db,'SELECT v.*,p.name,p.eur,p.xof,p.active,p.demo,p.revision,p.merchandising,p.costs FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=?',line.id).first();if(!p||!p.active||p.demo||await stockAvailability(db,p,stockLocation)<line.qty)fail('Stock insuffisant pour ce pays.',409);selected.push({...p,qty:line.qty,price:effectivePrice(p,zone.currency)})}
   for(let i=0;i<selected.length;i++){const override=b.items[i].price;if(override!==undefined&&override!==null){const price=num(override);if(price!==selected[i].price){selected[i].catalogPrice=selected[i].price;selected[i].price=price}}}
   const shipping=b.shipping===undefined?zone.fee:num(b.shipping),subtotal=selected.reduce((sum,p)=>sum+p.price*p.qty,0),total=subtotal+shipping,created=new Date().toISOString(),id='MC-'+crypto.randomUUID().toUpperCase();
   const payment=b.payment===undefined?'manual':str(b.payment);if(!['manual','cod','wave','orange_money','card','paypal','cash','transfer'].includes(payment))fail('Moyen de paiement invalide.');if(b.paid!==undefined&&typeof b.paid!=='boolean')fail('État du paiement invalide.');
@@ -265,8 +306,9 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const details={source,socialOrder:true,firstName:str(b.firstName||'',0,50),lastName:str(b.lastName||'',0,50),city:str(b.city||'',0,100),neighborhood:str(b.neighborhood||'',0,100),postalCode,deliveryMode:address?'address':'whatsapp',whatsappContact:phone,note:str(b.note||'',0,500),statusChangedAt:created,priceOverrides:selected.filter(p=>p.catalogPrice!==undefined).map(p=>({variantId:p.id,catalogPrice:p.catalogPrice,price:p.price})),...(b.paid?{paymentDeclaredAt:created}:{} )};
   const status=address?'Nouvelle':'Adresse à confirmer';
   const statements=[q(db,'INSERT INTO orders(id,user_id,request_key,customer,phone,address,country,zone,currency,subtotal,shipping,total,demo,created,details,status,payment,tracking_code,paid) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,owner,key,customerName,phone,address,zone.country,zone.name,zone.currency,subtotal,shipping,total,0,created,JSON.stringify(details),status,payment,crypto.randomUUID().replace(/-/g,'').toUpperCase(),b.paid?1:0),q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),id,status,'Commande saisie manuellement depuis '+SOCIAL_SOURCES[source]+'.'+(b.paid?' Paiement intégral déclaré reçu.':''),created)];
-  for(const p of selected){statements.push(q(db,'UPDATE variants SET stock=stock-? WHERE id=? AND stock>=?',p.qty,p.id,p.qty));statements.push(q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID()));statements.push(q(db,'INSERT INTO order_lines(id,order_id,variant_id,name,size,color,quantity,price,costs) VALUES(?,?,?,?,?,?,?,?,?)',crypto.randomUUID(),id,p.id,p.name,p.size,p.color,p.qty,p.price,JSON.stringify(parseCosts(p.costs)[zone.currency]||{})))}
+  for(const p of selected){statements.push(...changeStock(db,p,stockLocation,-p.qty));statements.push(q(db,'INSERT INTO order_lines(id,order_id,variant_id,name,size,color,quantity,price,costs,stock_location) VALUES(?,?,?,?,?,?,?,?,?,?)',crypto.randomUUID(),id,p.id,p.name,p.size,p.color,p.qty,p.price,JSON.stringify(parseCosts(p.costs)[zone.currency]||{}),stockLocation))}
   for(const pid of new Set(selected.map(p=>p.product_id)))statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id=?',pid));
+  statements.push(q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE NOT EXISTS(SELECT 1 FROM settings WHERE id=1 AND revision=?)",crypto.randomUUID(),cfg.revision));
   try{await db.batch(statements)}catch{fail('Le stock a changé. Actualisez puis réessayez.',409)}return reply(await orderDetail(db,id,true),201);
  }
  const proofMatch=path.match(/^\/api\/admin\/order\/([^/]+)\/proof$/);
@@ -282,7 +324,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   await env.BUCKET.put(key,bytes,{httpMetadata:{contentType:type},customMetadata:{originalName:name}});const result=await q(db,'UPDATE orders SET details=?,revision=revision+1 WHERE id=? AND revision=?',JSON.stringify(details),id,o.revision).run();if(!result.meta.changes){await env.BUCKET.delete?.(key);fail('Commande modifiée : rechargez avant de joindre la preuve.',409)}if(o.details.proof?.key)await env.BUCKET.delete?.(o.details.proof.key);return reply({proof:{name,type,created}},201);
  }
  if(path==='/api/admin/settings'&&req.method==='PUT'){
-  const b=await json(req);const current=await configuration(db);const value=JSON.stringify(validateSettings({...b,colors:b.colors??current.colors,checkout:b.checkout??current.checkout,payments:b.payments??current.payments}));if(b.revision!==current.revision)fail('Les réglages ont changé. Rechargez avant de sauvegarder.',409);
+  const b=await json(req);const current=await configuration(db);const value=JSON.stringify(validateSettings({...b,colors:b.colors??current.colors,checkout:b.checkout??current.checkout,payments:b.payments??current.payments,stockByCountry:b.stockByCountry??current.stockByCountry,stockRoutes:b.stockRoutes??current.stockRoutes}));if(b.revision!==current.revision)fail('Les réglages ont changé. Rechargez avant de sauvegarder.',409);
   if(current.revision===0){try{await q(db,'INSERT INTO settings(id,data,revision) VALUES(1,?,1)',value).run()}catch{fail('Réglages modifiés simultanément.',409)}}
   else{const r=await q(db,'UPDATE settings SET data=?, revision=revision+1 WHERE id=1 AND revision=?',value,b.revision).run();if(!r.meta.changes)fail('Réglages modifiés simultanément.',409)}return reply({ok:true});
  }
@@ -314,11 +356,14 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const seen=new Set();const rows=b.variants.map(v=>{const size=str(v.size,1,30),color=str(v.color,1,60),key=size+'|'+color;if(seen.has(key))fail('Taille/couleur en double.');seen.add(key);return {size,color,stock:num(v.stock,100000)}});
   // Every stock mutation increments the product revision; a guard insert forces a rollback on a concurrent edit.
   const statements=[];
-  if(old){statements.push(q(db,'UPDATE products SET name=?,category=?,description=?,eur=?,xof=?,image=?,images=?,merchandising=?,costs=?,active=?,revision=revision+1 WHERE id=? AND revision=?',name,category,description,eur,xof,image,imagesJSON,merchandisingJSON,costsJSON,b.active?1:0,id,b.revision));
+  if(old){
+   const existingVariants=(await q(db,'SELECT * FROM variants WHERE product_id=?',id).all()).results;
+   for(const v of existingVariants){const allocated=(await q(db,'SELECT COALESCE(SUM(available),0) AS value FROM stock_locations WHERE variant_id=?',v.id).first()).value,next=rows.find(r=>r.size===v.size&&r.color===v.color)?.stock||0;if(next<allocated)fail('Une quantité affectée à un pays ne peut pas être supprimée : transférez-la ou régularisez-la dans Stock.',409);}
+   statements.push(q(db,'UPDATE products SET name=?,category=?,description=?,eur=?,xof=?,image=?,images=?,merchandising=?,costs=?,active=?,revision=revision+1 WHERE id=? AND revision=?',name,category,description,eur,xof,image,imagesJSON,merchandisingJSON,costsJSON,b.active?1:0,id,b.revision));
    statements.push(q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,active,demo,revision,created) SELECT ?, '', '', '', -1, 0, '', 0, 0, 1, '' WHERE changes()=0",crypto.randomUUID()));
-   statements.push(q(db,'UPDATE variants SET stock=0 WHERE product_id=?',id));
+   statements.push(q(db,'UPDATE variants SET stock=0,stock_revision=stock_revision+1 WHERE product_id=?',id));
   }else statements.push(q(db,'INSERT INTO products(id,name,category,description,eur,xof,image,images,merchandising,costs,active,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,name,category,description,eur,xof,image,imagesJSON,merchandisingJSON,costsJSON,b.active?1:0,new Date().toISOString()));
-  for(const v of rows)statements.push(q(db,'INSERT INTO variants(id,product_id,size,color,stock) VALUES(?,?,?,?,?) ON CONFLICT(product_id,size,color) DO UPDATE SET stock=excluded.stock',crypto.randomUUID(),id,v.size,v.color,v.stock));
+  for(const v of rows)statements.push(q(db,'INSERT INTO variants(id,product_id,size,color,stock) VALUES(?,?,?,?,?) ON CONFLICT(product_id,size,color) DO UPDATE SET stock=excluded.stock,stock_revision=variants.stock_revision+1',crypto.randomUUID(),id,v.size,v.color,v.stock));
   try{await db.batch(statements)}catch{fail('Modification concurrente : rechargez puis réessayez.',409)}return reply({id},old?200:201);
  }
  if(path==='/api/admin/demo'&&req.method==='POST'){
@@ -333,8 +378,8 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
    const order=await orderDetail(db,id,true);if(!order)fail('Commande d’essai introuvable.',404);
    const isTest=order.demo===1||order.customer.trim().toLowerCase()==='test'||order.details?.paymentTest===true;
    if(!isTest)fail('Suppression refusée : cette commande n’est pas identifiée comme un essai.',409);
-   const mustRestore=order.demo===0&&!cancelledOrder(order);
-   if(mustRestore)for(const line of order.lines){statements.push(q(db,'UPDATE variants SET stock=stock+? WHERE id=?',line.quantity,line.variant_id));restored.push({variantId:line.variant_id,quantity:line.quantity});}
+   const mustRestore=order.demo===0&&!cancelledOrder(order)&&!['Reçu','Remboursé'].includes(order.details.returnRequest?.status);
+   if(mustRestore)for(const line of order.lines){statements.push(...restoreStock(db,line));restored.push({variantId:line.variant_id,quantity:line.quantity});}
    if(mustRestore)statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',order.id));
    statements.push(q(db,'DELETE FROM order_events WHERE order_id=?',order.id),q(db,'DELETE FROM order_lines WHERE order_id=?',order.id),q(db,'DELETE FROM orders WHERE id=?',order.id));removed.push(order.id);
   }
@@ -366,13 +411,13 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   if(b.reviewConfirmed!==true)fail('Vérifiez le récapitulatif avant de confirmer.');
   let details;try{details=contactDetails(b,zone.country,{...rules,zoneNeighborhood:zone.neighborhood||(zone.coversNeighborhood?zone.name:'')})}catch(e){fail(e.message)}
   details.confirmationMessage=rules.confirmationMessage;details.paymentMode=method.id;if(method.id==='agreement'){details.commercialAgreementRequired=true;details.shippingPending=!!zone.quoteRequested;}if(paymentTest){details.paymentTest=true;details.paymentMethod=b.payment}
-  const selected=[],seen=new Set();for(const line of b.items){str(line.id);if(seen.has(line.id))fail('Variante répétée.');seen.add(line.id);num(line.qty,20);if(line.qty<1)fail('Quantité invalide.');const p=await q(db,'SELECT v.*,p.name,p.category,p.eur,p.xof,p.active,p.demo,p.revision,p.merchandising,p.costs FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=?',line.id).first();if(!p||!p.active||p.stock<line.qty)fail('Stock insuffisant : actualisez le panier.',409);if(p.demo&&!admin)fail('Les articles de démonstration ne sont pas à vendre.');selected.push({...p,qty:line.qty,price:effectivePrice(p,zone.currency)})}
+  const stockLocation=cfg.stockByCountry?(cfg.stockRoutes?.[zone.country]||zone.country):UNASSIGNED;const selected=[],seen=new Set();for(const line of b.items){str(line.id);if(seen.has(line.id))fail('Variante répétée.');seen.add(line.id);num(line.qty,20);if(line.qty<1)fail('Quantité invalide.');const p=await q(db,'SELECT v.*,p.name,p.category,p.eur,p.xof,p.active,p.demo,p.revision,p.merchandising,p.costs FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=?',line.id).first();if(!p||!p.active||(p.demo?p.stock:await stockAvailability(db,p,stockLocation))<line.qty)fail('Stock insuffisant pour ce pays : actualisez le panier.',409);if(p.demo&&!admin)fail('Les articles de démonstration ne sont pas à vendre.');selected.push({...p,qty:line.qty,price:effectivePrice(p,zone.currency)})}
   const quote=promotionQuote(selected,cfg,zone.currency,zone.fee,zone.country),subtotal=quote.subtotal,total=quote.total;if(quote.savings)details.pricing={regularSubtotal:quote.regularSubtotal,productDiscount:quote.productDiscount,shippingBase:quote.shippingBase,shippingDiscount:quote.shippingDiscount,applied:quote.applied.map(x=>({id:x.id,title:x.title,discount:x.discount}))};if(subtotal<(zone.currency==='EUR'?rules.minimumEUR:rules.minimumXOF))fail('Le minimum de commande hors livraison n’est pas atteint.');if(b.total!==total||b.currency!==zone.currency)fail('Le prix ou la livraison a changé. Actualisez avant de confirmer.',409);
   await enforceRateLimit(db,'order-ip',clientIp(req),5,15*60*1000);
   await enforceRateLimit(db,'order-owner',owner,5,15*60*1000);
   const id='MC-'+crypto.randomUUID().toUpperCase(),created=new Date().toISOString(),demo=selected.some(p=>p.demo)||paymentTest?1:0;const statements=[q(db,'INSERT INTO orders(id,user_id,request_key,customer,phone,address,country,zone,currency,subtotal,shipping,total,demo,created,details,status,payment,paid,tracking_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,owner,key,customer,phone,address,zone.country,zone.name,zone.currency,subtotal,quote.shipping,total,demo,created,JSON.stringify(details),details.deliveryMode==='whatsapp'?'Adresse à confirmer':'Nouvelle',method.id,paymentTest?1:0,crypto.randomUUID().replace(/-/g,'').toUpperCase())];
   statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),id,details.deliveryMode==='whatsapp'?'Adresse à confirmer':'Nouvelle','Commande enregistrée',created));
-  for(const p of selected){if(!demo)statements.push(q(db,'UPDATE variants SET stock=stock-? WHERE id=?',p.qty,p.id));statements.push(q(db,'INSERT INTO order_lines(id,order_id,variant_id,name,size,color,quantity,price,costs) VALUES(?,?,?,?,?,?,?,?,?)',crypto.randomUUID(),id,p.id,p.name,p.size,p.color,p.qty,p.price,JSON.stringify(parseCosts(p.costs)[zone.currency]||{})))}
+  for(const p of selected){if(!demo)statements.push(...changeStock(db,p,stockLocation,-p.qty));statements.push(q(db,'INSERT INTO order_lines(id,order_id,variant_id,name,size,color,quantity,price,costs,stock_location) VALUES(?,?,?,?,?,?,?,?,?,?)',crypto.randomUUID(),id,p.id,p.name,p.size,p.color,p.qty,p.price,JSON.stringify(parseCosts(p.costs)[zone.currency]||{}),stockLocation))}
   if(!demo)for(const pid of new Set(selected.map(p=>p.product_id))){const revision=selected.find(p=>p.product_id===pid).revision;statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id=? AND revision=? AND active=1',pid,revision));statements.push(q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID()))}
   if(paymentTest)statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),id,'Nouvelle','Paiement '+method.label+' simulé avec succès — aucun argent encaissé.',created));
   statements.push(q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE NOT EXISTS(SELECT 1 FROM settings WHERE id=1 AND revision=?)",crypto.randomUUID(),cfg.revision));
@@ -449,7 +494,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
    }
   }
   if(correctionReason){if(!corrections.length)fail('Aucune valeur n’a été modifiée.');details={...details,internalCostCorrections:[...(details.internalCostCorrections||[]),{created:new Date().toISOString(),reason:correctionReason,changes:corrections}]};statements.push(q(db,'UPDATE orders SET details=? WHERE id=?',JSON.stringify(details),old.id));}
-  if(cancelledOrder({status:b.status})&&!cancelledOrder(old)){for(const l of old.lines)statements.push(q(db,'UPDATE variants SET stock=stock+? WHERE id=?',l.quantity,l.variant_id));statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',old.id))}
+  if(cancelledOrder({status:b.status})&&!cancelledOrder(old)){for(const l of old.lines)statements.push(...restoreStock(db,l));statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',old.id))}
   if(b.status!==old.status||paid!==old.paid||prerequisiteChanged||trackingChanged||(b.lineCosts!==undefined&&!correctionReason))statements.push(q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),old.id,b.status,note||([deliveryLocation&&('Zone : '+deliveryLocation),estimatedDelivery&&('Estimation : '+estimatedDelivery)].filter(Boolean).join(' · '))||(b.status!==old.status?TRACKING_MESSAGES[b.status]:'')||(b.lineCosts!==undefined?'Coûts internes manquants complétés':paid!==old.paid?'État du paiement intégral mis à jour':prerequisiteChanged?'Paiement préalable '+(prerequisite?'vérifié':'retiré'):'Suivi mis à jour'),new Date().toISOString()));
   try{await db.batch(statements)}catch{fail('Commande modifiée simultanément. Rechargez.',409)}return reply({ok:true});
  }
