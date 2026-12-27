@@ -1,10 +1,49 @@
+// Editable city names are suggestions, not delivery promises. Only explicit configured zones are chargeable.
+export const CITY_SUGGESTIONS={
+ CI:['Abidjan','Bouaké','Yamoussoukro','Korhogo','San-Pédro','Daloa','Man','Gagnoa','Divo','Soubré','Abengourou','Grand-Bassam','Bondoukou','Agboville','Dabou','Odienné','Boundiali','Ferkessédougou','Séguéla','Toumodi','Aboisso','Adzopé','Danané','Dimbokro','Issia','Sassandra','Tabou','Tiassalé','Bingerville','Anyama'],
+ FR:['Paris','Marseille','Lyon','Toulouse','Nice','Nantes','Montpellier','Strasbourg','Bordeaux','Lille','Rennes','Rouen','Grenoble','Dijon','Toulon','Reims','Saint-Étienne','Le Havre','Angers','Aix-en-Provence','Brest','Tours','Amiens','Metz','Perpignan','Besançon','Orléans','Clermont-Ferrand','Nancy','Caen','Annecy','Avignon','Nîmes','Poitiers','Dunkerque','Versailles','Créteil','Argenteuil','Saint-Denis','Boulogne-Billancourt'],
+ BF:['Ouagadougou','Bobo-Dioulasso','Koudougou','Banfora','Ouahigouya','Kaya','Tenkodogo','Fada N’Gourma','Dédougou','Gaoua','Pouytenga','Dori','Ziniaré','Réo','Kombissiri','Léo','Manga','Diébougou','Nouna','Yako'],
+ ML:['Bamako','Sikasso','Ségou','Kayes','Mopti','Koutiala','San','Gao','Koulikoro','Bougouni','Nioro du Sahel','Kati','Bandiagara','Tombouctou','Djenné','Niono','Kolokani','Kéniéba','Yanfolila','Dioïla'],
+ BJ:['Cotonou','Porto-Novo','Abomey-Calavi','Parakou','Bohicon','Abomey','Ouidah','Natitingou','Djougou','Lokossa','Kandi','Malanville','Pobè','Savalou','Dassa-Zoumè','Allada','Comè','Aplahoué','Sakété','Dogbo'],
+ SN:['Dakar','Thiès','Saint-Louis','Touba','Mbour','Rufisque','Kaolack','Ziguinchor','Diourbel','Louga','Tambacounda','Kolda','Fatick','Matam','Kédougou','Sédhiou','Tivaouane','Richard-Toll','Bignona','Joal-Fadiouth','Guédiawaye','Pikine'],
+ TG:['Lomé','Kara','Sokodé','Atakpamé','Kpalimé','Dapaong','Tsévié','Aného','Bassar','Notsé','Tabligbo','Tchamba','Sotouboua','Mango','Vogan','Badou','Amlamé','Kanté','Bafilo','Cinkassé'],
+ NE:['Niamey','Maradi','Zinder','Tahoua','Agadez','Dosso','Diffa','Tillabéri'],
+ GW:['Bissau','Bafatá','Gabú','Cacheu','Bolama']
+};
+export const locationKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[’']/g,"'").replace(/[-\s]+/g,' ').trim();
+export function zoneCity(zone){
+ if(zone?.city)return String(zone.city).trim();
+ // Conservative migration: only exact names of known cities, never infer from arbitrary zone labels.
+ return (CITY_SUGGESTIONS[zone?.country]||[]).find(c=>locationKey(c)===locationKey(zone?.name))||'';
+}
+export function citySuggestions(country,zones=[]){
+ const names=[...(CITY_SUGGESTIONS[country]||[]),...zones.filter(z=>z.country===country).map(zoneCity)].filter(Boolean);
+ return [...new Map(names.map(c=>[locationKey(c),c])).values()].sort((a,b)=>a.localeCompare(b,'fr'));
+}
+export function destinationMatches(zone,city,neighborhood=''){
+ const expected=zoneCity(zone);
+ return !!expected&&locationKey(expected)===locationKey(city)&&(!zone.neighborhood||locationKey(zone.neighborhood)===locationKey(neighborhood));
+}
+export function matchingZones(zones,country,city,neighborhood=''){
+ const matches=zones.filter(z=>z.enabled&&z.confirmed!==false&&z.country===country&&destinationMatches(z,city,neighborhood));
+ return matches.some(z=>z.neighborhood)?matches.filter(z=>z.neighborhood):matches;
+}
 export const CHECKOUT_DEFAULTS={enabled:true,addressEnabled:true,whatsappContactEnabled:true,emailRequired:false,minimumEUR:0,minimumXOF:0,confirmationMessage:''};
-export const PAYMENT_DEFAULTS={cod:true,testMode:false,franceCard:false,paypal:false,ciCard:false,wave:false,orangeMoney:false};
-export const PAYMENT_LABELS={cod:'Paiement après validation',card:'Carte bancaire',paypal:'PayPal',wave:'Wave',orange_money:'Orange Money',cash:'Espèces',transfer:'Virement bancaire',manual:'Autre paiement manuel'};
+export const PAYMENT_DEFAULTS={agreement:true,cod:false,testMode:false,franceCard:false,paypal:false,ciCard:false,wave:false,orangeMoney:false};
+export const PAYMENT_LABELS={agreement:'Modalités à convenir avec MacouraShop',cod:'Paiement à la livraison',card:'Carte bancaire',paypal:'PayPal',wave:'Wave',orange_money:'Orange Money',cash:'Espèces',transfer:'Virement bancaire',manual:'Autre paiement manuel'};
+export function configuredPayments(raw={}){
+ // Old 'cod' flag actually meant manual payment after agreement. Never silently enable real COD.
+ if(!Object.hasOwn(raw,'agreement'))return {...PAYMENT_DEFAULTS,agreement:raw.cod!==false};
+ return {...PAYMENT_DEFAULTS,agreement:raw.agreement===true,cod:raw.cod===true};
+}
 export function paymentMethods(country,settings={},zone={}){
- // Release policy: saved legacy flags must never enable an unconnected provider.
- return ['FR','CI'].includes(country)&&settings.cod!==false&&zone.cod===true
-  ?[{id:'cod',label:PAYMENT_LABELS.cod,detail:'Aucun paiement maintenant. Les instructions officielles seront communiquées après validation.',online:false,test:false}]:[];
+ const p=configuredPayments(settings);
+ if(!country||!Object.hasOwn(CITY_SUGGESTIONS,country))return [];
+ const methods=[];
+ if(p.agreement)methods.push({id:'agreement',label:PAYMENT_LABELS.agreement,detail:'Aucun paiement maintenant. Le gérant vous contacte pour vérifier et convenir des modalités.',online:false,test:false});
+ if(p.cod&&zone.cod===true)methods.push({id:'cod',label:PAYMENT_LABELS.cod,detail:'Paiement lors de la remise de la commande, après validation par le gérant.',online:false,test:false});
+ // Online providers are deliberately unavailable until an actual integration is validated.
+ return methods;
 }
 export function checkoutRules(settings){return {...CHECKOUT_DEFAULTS,...settings.checkout}}
 export function contactDetails(b,country,rules){
@@ -13,7 +52,7 @@ export function contactDetails(b,country,rules){
  if(!['address','whatsapp'].includes(deliveryMode))throw new Error('Choisissez comment préciser votre adresse.');
  if(deliveryMode==='address'&&rules.addressEnabled===false)throw new Error('La saisie d’adresse est désactivée.');
  if(deliveryMode==='whatsapp'&&rules.whatsappContactEnabled===false)throw new Error('Le contact WhatsApp pour préciser l’adresse est désactivé.');
- const neighborhood=rules.zoneNeighborhood||value('neighborhood',2,100);
+ const neighborhood=rules.zoneNeighborhood||value('neighborhood',country==='FR'?0:2,100);
  if(deliveryMode==='whatsapp'){
  if(!whatsappDigits(b.whatsappContact))throw new Error('Indiquez votre numéro WhatsApp avec indicatif international.');
  return {deliveryMode,neighborhood,city:value('city',2,100),postalCode:'',email:'',landmark:'',note:'',whatsappContact:whatsappDigits(b.whatsappContact)};
