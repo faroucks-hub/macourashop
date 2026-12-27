@@ -28,7 +28,14 @@ export function matchingZones(zones,country,city,neighborhood=''){
  const matches=zones.filter(z=>z.enabled&&z.confirmed!==false&&z.country===country&&destinationMatches(z,city,neighborhood));
  return matches.some(z=>z.neighborhood)?matches.filter(z=>z.neighborhood):matches;
 }
-export const CHECKOUT_DEFAULTS={enabled:true,addressEnabled:true,whatsappContactEnabled:true,emailRequired:false,minimumEUR:0,minimumXOF:0,confirmationMessage:''};
+// A quote request is deliberately distinct from a free delivery. Zero is only an internal subtotal placeholder.
+export function checkoutDestinations(settings,country,city,neighborhood=''){
+ const available=matchingZones(settings.zones||[],country,city,neighborhood);
+ if(available.length)return available;
+ if(!Object.hasOwn(CITY_SUGGESTIONS,country)||String(city||'').trim().length<2||checkoutRules(settings).quoteRequestsEnabled===false||!configuredPayments(settings.payments).agreement)return [];
+ return [{id:'quote:'+country,country,city:String(city).trim(),name:'Livraison à convenir',currency:country==='FR'?'EUR':'XOF',fee:0,quoteRequested:true,enabled:true,confirmed:true,delay:'À convenir',cod:false}];
+}
+export const CHECKOUT_DEFAULTS={enabled:true,quoteRequestsEnabled:true,addressEnabled:true,whatsappContactEnabled:true,emailRequired:false,minimumEUR:0,minimumXOF:0,confirmationMessage:''};
 export const PAYMENT_DEFAULTS={agreement:true,cod:false,testMode:false,franceCard:false,paypal:false,ciCard:false,wave:false,orangeMoney:false};
 export const PAYMENT_LABELS={agreement:'Modalités à convenir avec MacouraShop',cod:'Paiement à la livraison',card:'Carte bancaire',paypal:'PayPal',wave:'Wave',orange_money:'Orange Money',cash:'Espèces',transfer:'Virement bancaire',manual:'Autre paiement manuel'};
 export function configuredPayments(raw={}){

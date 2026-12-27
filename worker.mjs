@@ -1,8 +1,8 @@
 import {salesEvolution} from './operations.mjs';
 import {customerIdentity,customerAuthApi,authConfigured,managerSession,managerActivity} from './customer-auth.mjs';
 import { DEFAULT_COLORS, colorKey } from './variants.mjs';
-import { CHECKOUT_DEFAULTS, PAYMENT_DEFAULTS, checkoutRules, contactDetails, whatsappDigits, effectivePrice, paymentMethods, promotionQuote, zoneCity, locationKey, matchingZones, configuredPayments } from './commerce.mjs';
-import { ORDER_TRANSITIONS, cancelledOrder, cancellationWindow, returnWindow, normalizePhone, parseCosts, financeSummary, orderFigures, activityReport, testOrder } from './operations.mjs';
+import { CHECKOUT_DEFAULTS, PAYMENT_DEFAULTS, checkoutRules, contactDetails, whatsappDigits, effectivePrice, paymentMethods, promotionQuote, zoneCity, locationKey, matchingZones, configuredPayments, checkoutDestinations } from './commerce.mjs';
+import { ORDER_TRANSITIONS, cancelledOrder, cancellationWindow, returnWindow, normalizePhone, parseCosts, financeSummary, orderFigures, activityReport, testOrder, refundedOrder, paymentEntries, paymentSummary } from './operations.mjs';
 const ORIGIN='https://macourashop.faroucks.chatgpt.site';
 const requestOrigin=(req,env)=>String(env.SITE_ORIGIN||ORIGIN).replace(/\/$/,'');
 const STATUS_SINCE="COALESCE(json_extract(o.details,'$.statusChangedAt'),(SELECT MIN(e.created) FROM order_events e WHERE e.order_id=o.id AND e.status=o.status),o.created)";
@@ -47,7 +47,7 @@ async function cleanupConfirmedTestCatalogue(db,env){
  return {ok:true,removed:products.map(p=>p.name)};
 }
 function validateSettings(b){if(!Array.isArray(b.zones)||b.zones.length>500)fail('Zones invalides.');const seen=new Set(),destinations=new Set();const zones=b.zones.map(z=>{const id=str(z.id);if(seen.has(id))fail('Zone en double.');seen.add(id);if(!COUNTRIES.includes(z.country))fail('Pays non pris en charge.');const confirmed=z.confirmed!==false,enabled=!!z.enabled,delay=str(z.delay,0);const city=str(zoneCity(z),0,100),neighborhood=str(z.neighborhood||'',0,100),key=[z.country,locationKey(city),locationKey(neighborhood)].join('|');if(enabled&&(!city||destinations.has(key)))fail('Indiquez une ville et évitez les zones actives en double.');if(enabled)destinations.add(key);if(enabled&&(!confirmed||!delay))fail('Une zone active doit avoir un tarif et un délai vérifiés.',400);return {id,name:str(z.name),country:z.country,city,neighborhood,currency:z.country==='FR'?'EUR':'XOF',fee:num(z.fee),delay,enabled,confirmed,cod:!!z.cod,coversNeighborhood:!!z.coversNeighborhood}});const social={};for(const key of Object.keys(defaults.social)){const value=str(b.social?.[key]||'',0,500);if(value){let url;try{url=new URL(value)}catch{fail('Lien social invalide.')}const allowed={instagram:['instagram.com','www.instagram.com'],facebook:['facebook.com','www.facebook.com','fb.me'],tiktok:['tiktok.com','www.tiktok.com'],whatsapp:['wa.me','api.whatsapp.com']}[key];if(url.protocol!=='https:'||!allowed.includes(url.hostname))fail('Utilisez un lien HTTPS vers le réseau concerné.');}social[key]=value;}const merchant=Object.fromEntries(Object.keys(defaults.merchant).map(key=>[key,str(b.merchant?.[key]||'',0,key==='address'||key==='returnAddress'?500:200)]));if(merchant.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(merchant.email))fail('Adresse e-mail du vendeur invalide.');if(merchant.phone&&!/^[+\d\s().-]{6,30}$/.test(merchant.phone))fail('Téléphone du vendeur invalide.');const raw=b.colors||DEFAULT_COLORS;if(!Array.isArray(raw)||raw.length<1||raw.length>60)fail('La palette doit contenir entre 1 et 60 couleurs.');const names=new Set();const colors=raw.map(c=>{const name=str(c.name,1,60),hex=str(c.hex,7,7),key=colorKey(name);if(!/^#[0-9a-f]{6}$/i.test(hex))fail('Couleur invalide : utilisez le sélecteur de couleur.');if(names.has(key))fail('Chaque couleur doit avoir un nom distinct.');names.add(key);return {name,hex:hex.toUpperCase()}});const checkout={...CHECKOUT_DEFAULTS,...b.checkout};if(b.payments&&Object.entries(b.payments).some(([k,v])=>!Object.hasOwn(PAYMENT_DEFAULTS,k)||typeof v!=='boolean'))fail('Moyen de paiement inconnu.');const payments=configuredPayments(b.payments);
-if(typeof checkout.enabled!=='boolean'||typeof checkout.emailRequired!=='boolean'||Object.values(payments).some(v=>typeof v!=='boolean'))fail('Réglage de commande invalide.');
+if(typeof checkout.enabled!=='boolean'||typeof checkout.quoteRequestsEnabled!=='boolean'||typeof checkout.emailRequired!=='boolean'||Object.values(payments).some(v=>typeof v!=='boolean'))fail('Réglage de commande invalide.');
 if(typeof checkout.addressEnabled!=='boolean'||typeof checkout.whatsappContactEnabled!=='boolean'||(!checkout.addressEnabled&&!checkout.whatsappContactEnabled))fail('Activez au moins une façon de préciser l’adresse.');
 delete checkout.whatsappEnabled;delete checkout.whatsappNumber;
 num(checkout.minimumEUR);num(checkout.minimumXOF);checkout.confirmationMessage=str(checkout.confirmationMessage,0,500);
@@ -56,10 +56,10 @@ async function orderDetail(db,id,admin=false){
  const o=await q(db,'SELECT * FROM orders WHERE id=?',id).first();if(!o)return null;
  const lines=(await q(db,'SELECT * FROM order_lines WHERE order_id=?',id).all()).results.map(({costs,...line})=>({...line,...(admin?{costs:parseCosts(costs)}:{})}));
  const events=(await q(db,'SELECT status,note,created FROM order_events WHERE order_id=? ORDER BY created',id).all()).results;
- const details=JSON.parse(o.details||'{}'),{internalCostCorrections,...publicDetails}=details;let lastStatus=null,changed=o.created;for(const e of events){if(e.status!==lastStatus){changed=e.created;lastStatus=e.status}}
+ const details=JSON.parse(o.details||'{}'),{internalCostCorrections,paymentLedger,commercialHistory,...publicDetails}=details;let lastStatus=null,changed=o.created;for(const e of events){if(e.status!==lastStatus){changed=e.created;lastStatus=e.status}}
  const since=details.statusChangedAt||changed,days=Math.max(0,Math.floor((Date.now()-Date.parse(since))/86400000)),active=details.reminder&&!details.reminder.resolved;
  const reminder={since,days,active:!!active,created:details.reminder?.created||null,eligible:days>=3&&!active&&!['Livrée','Rejetée','Annulée'].includes(o.status)};
- const {delivery_cost,...publicOrder}=o;const result={...publicOrder,...(admin?{delivery_cost}:{}),details:admin?details:publicDetails,lines,events,reminder,cancellation:cancellationWindow(o)};return {...result,returnPolicy:returnWindow(result)};
+ const {delivery_cost,...publicOrder}=o;const result={...publicOrder,...(admin?{delivery_cost}:{}),details:admin?details:publicDetails,paymentSummary:paymentSummary({...o,details}),lines,events,reminder,cancellation:cancellationWindow(o)};return {...result,returnPolicy:returnWindow(result)};
 }
 async function cancelByCustomer(db,o){
  if(o.status==='Annulée')return {ok:true};
@@ -89,7 +89,7 @@ async function requestReturn(db,o,b){
 }
 async function manageReturn(db,o,b){
  const current=o.details.returnRequest;if(!current)fail('Aucune demande de retour.',404);const action=str(b.action),note=str(b.note||'',0,500),allowed={approve:['Demandé','Autorisé'],refuse:['Demandé','Autorisé'],receive:['Autorisé'],refund:['Reçu']}[action];
- if(!allowed||!allowed.includes(current.status))fail('Cette action de retour n’est pas autorisée.',409);if(action==='refuse'&&!note)fail('Indiquez le motif du refus.');
+ if(!allowed||!allowed.includes(current.status))fail('Cette action de retour n’est pas autorisée.',409);if(action==='refund'&&(Array.isArray(o.details.paymentLedger)||o.details.paymentMode==='agreement')&&paymentSummary(o).received>0)fail('Enregistrez le remboursement réel dans le registre avant de clôturer le retour.',409);if(action==='refuse'&&!note)fail('Indiquez le motif du refus.');
  const labels={approve:'Autorisé',refuse:'Refusé',receive:'Reçu',refund:'Remboursé'},status=labels[action],now=new Date().toISOString(),next={...current,status,updated:now,...(note?{note}:{})},details={...o.details,returnRequest:next};
  const statements=[q(db,'UPDATE orders SET details=?,revision=revision+1 WHERE id=? AND revision=?',JSON.stringify(details),o.id,o.revision),q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID())];
  if(action==='receive'){for(const l of o.lines)statements.push(q(db,'UPDATE variants SET stock=stock+? WHERE id=?',l.quantity,l.variant_id));statements.push(q(db,'UPDATE products SET revision=revision+1 WHERE id IN (SELECT product_id FROM variants WHERE id IN (SELECT variant_id FROM order_lines WHERE order_id=?))',o.id))}
@@ -117,7 +117,7 @@ async function adminOrderRows(db,f){
  const orders=(await q(db,'SELECT o.id,o.customer,o.phone,o.country,o.zone,o.currency,o.subtotal,o.shipping,o.total,o.status,o.paid,o.demo,o.created,o.delivery_cost,o.details,'+STATUS_SINCE+' AS status_since FROM orders o'+where+' ORDER BY o.created DESC,o.id DESC',...args).all()).results;
  const lines=(await q(db,'SELECT l.id,l.order_id,l.name,l.size,l.color,l.price,l.quantity,l.costs FROM order_lines l JOIN orders o ON o.id=l.order_id'+where+' ORDER BY l.rowid',...args).all()).results;
  const grouped=new Map();for(const line of lines){if(!grouped.has(line.order_id))grouped.set(line.order_id,[]);grouped.get(line.order_id).push(line)}
- return orders.map(({details,...o})=>{const d=JSON.parse(details||'{}'),items=grouped.get(o.id)||[],full={...o,details:d};return {...o,returnStatus:d.returnRequest?.status||null,source:d.source||'site',proof:d.proof?{name:d.proof.name,type:d.proof.type,created:d.proof.created}:null,statusChangedAt:o.status_since,reminderActive:!!(d.reminder&&!d.reminder.resolved),location:{city:d.city||'',neighborhood:d.neighborhood||''},lines:items.map(l=>({...l,costs:parseCosts(l.costs)})),figures:orderFigures(full,items)}});
+ return orders.map(({details,...o})=>{const d=JSON.parse(details||'{}'),items=grouped.get(o.id)||[],full={...o,details:d};return {...o,shippingPending:!!d.shippingPending,paymentSummary:paymentSummary(full),returnStatus:d.returnRequest?.status||null,source:d.source||'site',proof:d.proof?{name:d.proof.name,type:d.proof.type,created:d.proof.created}:null,statusChangedAt:o.status_since,reminderActive:!!(d.reminder&&!d.reminder.resolved),location:{city:d.city||'',neighborhood:d.neighborhood||''},lines:items.map(l=>({...l,costs:parseCosts(l.costs)})),figures:orderFigures(full,items)}});
 }
 async function stockData(db){
  const rows=(await q(db,`SELECT v.id AS variant_id,v.product_id,v.size,v.color,v.stock AS available,p.name,p.category,p.image,p.active,
@@ -176,26 +176,26 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const row=await q(db,'SELECT id,phone FROM orders WHERE tracking_code=?',code).first();
   if(!row||normalizePhone(row.phone)!==phone)fail('Téléphone ou code reçu incorrect.',404);
   const o=await orderDetail(db,row.id);
-  if(b.remind===true)return reply(await requestReminder(db,o));
-  if(b.cancel===true)return reply(await cancelByCustomer(db,o));
+  if(b.remind===true)return reply(await requestReminder(db,await orderDetail(db,o.id,true)));
+  if(b.cancel===true)return reply(await cancelByCustomer(db,await orderDetail(db,o.id,true)));
   if(b.returnRequest)return reply(await requestReturn(db,o,b.returnRequest));
   if(b.receiptType&&['Nouvelle','Adresse à confirmer'].includes(o.status))fail('Le bon de commande sera disponible après validation.',409);
   if(b.receiptType==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
   o.document_type=b.receiptType==='final'?'final':'order';
-  return reply({document_type:o.document_type,document_audience:'customer',id:o.id,created:o.created,customer:o.customer,phone:o.phone,country:o.country,zone:o.zone,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,status:o.status,paid:o.paid,demo:o.demo,payment:o.payment,tracking_code:o.tracking_code,details:{city:o.details.city,neighborhood:o.details.neighborhood,returnRequest:o.details.returnRequest,paymentPrerequisiteVerified:!!o.details.paymentPrerequisiteVerified},lines:o.lines,events:o.events,reminder:o.reminder,cancellation:o.cancellation,returnPolicy:o.returnPolicy});
+  return reply({document_type:o.document_type,document_audience:'customer',id:o.id,created:o.created,customer:o.customer,phone:o.phone,country:o.country,zone:o.zone,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,status:o.status,paid:o.paid,demo:o.demo,payment:o.payment,tracking_code:o.tracking_code,paymentSummary:o.paymentSummary,details:{city:o.details.city,neighborhood:o.details.neighborhood,shippingPending:!!o.details.shippingPending,commercialAgreement:o.details.commercialAgreement,returnRequest:o.details.returnRequest,paymentPrerequisiteVerified:!!o.details.paymentPrerequisiteVerified},lines:o.lines,events:o.events,reminder:o.reminder,cancellation:o.cancellation,returnPolicy:o.returnPolicy});
  }
  if(path.endsWith('/cancel')&&path.startsWith('/api/order/')&&req.method==='POST'){
-  if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await cancelByCustomer(db,o));
+  if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await cancelByCustomer(db,await orderDetail(db,o.id,true)));
  }
  if(path.endsWith('/reminder')&&path.startsWith('/api/order/')&&req.method==='POST'){
-  if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await requestReminder(db,o));
+  if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await requestReminder(db,await orderDetail(db,o.id,true)));
  }
  if(path.endsWith('/return')&&path.startsWith('/api/order/')&&req.method==='POST'){
-  if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await requestReturn(db,o,await json(req)));
+  if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/')[3]);if(!o||o.user_id!==user)fail('Commande introuvable.',404);return reply(await requestReturn(db,await orderDetail(db,o.id,true),await json(req)));
  }
  if(path.endsWith('/receipt')&&path.startsWith('/api/order/')&&req.method==='POST'){
   if(!user)fail('Connexion requise.',401);const id=path.split('/')[3],o=await orderDetail(db,id);if(!o||(!admin&&o.user_id!==user))fail('Commande introuvable.',404);
-  const b=await json(req);if(!admin&&['Nouvelle','Adresse à confirmer'].includes(o.status))fail('Le bon de commande sera disponible après validation.',409);if(b.type==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
+  const b=await json(req);if(!admin&&['Nouvelle','Adresse à confirmer'].includes(o.status))fail('Le bon de commande sera disponible après validation.',409);if(o.details.shippingPending)fail('Le tarif de livraison doit être convenu avant édition du document.',409);if(b.type==='final'&&(o.status!=='Livrée'||!o.paid))fail('Le reçu final nécessite une commande livrée et payée.');
   if(!o.tracking_code)await q(db,'UPDATE orders SET tracking_code=? WHERE id=? AND tracking_code IS NULL',crypto.randomUUID().replace(/-/g,'').toUpperCase(),id).run();
   return reply({...await orderDetail(db,id),document_type:b.type==='final'?'final':'order',document_audience:admin?'internal':'customer'});
  }
@@ -203,7 +203,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const from=url.searchParams.get('from'),to=url.searchParams.get('to');
   const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
   if(!valid(from)||!valid(to)||from>to||Date.parse(to)-Date.parse(from)>365*86400000)fail('Choisissez une période valide de 366 jours maximum.');
-  const os=(await q(db,"SELECT o.*,substr((SELECT MIN(e.created) FROM order_events e WHERE e.order_id=o.id AND e.status='Livrée'),1,10) AS delivered_on FROM orders o WHERE o.demo=0 AND (o.paid=1 OR o.status='Livrée')").all()).results;
+  const os=(await q(db,"SELECT o.*,substr((SELECT MIN(e.created) FROM order_events e WHERE e.order_id=o.id AND e.status='Livrée'),1,10) AS delivered_on FROM orders o WHERE o.demo=0 AND (o.paid=1 OR o.status='Livrée' OR o.details LIKE '%\"paymentLedger\"%')").all()).results;
   const ls=(await q(db,"SELECT l.* FROM order_lines l JOIN orders o ON o.id=l.order_id WHERE o.demo=0 AND o.status='Livrée'").all()).results;
   return reply(salesEvolution(os,ls,from,to,url.searchParams.get('group')==='week'));
  }
@@ -215,14 +215,14 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const es=(await q(db,'SELECT * FROM expenses WHERE spent_on>=? AND spent_on<=? ORDER BY spent_on DESC',from,to).all()).results;
   const testRows=os.filter(testOrder).sort((a,b)=>b.created.localeCompare(a.created));
   const testPurchases=Object.fromEntries(['EUR','XOF'].map(currency=>{const rows=testRows.filter(o=>o.currency===currency);return [currency,{count:rows.length,total:rows.reduce((sum,o)=>sum+o.total,0),lastAt:rows[0]?.created||null,lastId:rows[0]?.id||null}]}));
-  const paidOrders=(await q(db,'SELECT id,currency,total,details,demo FROM orders WHERE demo=0 AND paid=1').all()).results;
+  const paidOrders=(await q(db,"SELECT id,customer,currency,total,status,paid,details,demo FROM orders WHERE demo=0 AND (paid=1 OR details LIKE '%\"paymentLedger\"%')").all()).results;
   const cash={};
   for(const currency of ['EUR','XOF']){
    const rows=paidOrders.map(o=>({...o,details:parseCosts(o.details)})).filter(o=>o.currency===currency&&!testOrder(o));
-   const inPeriod=d=>typeof d==='string'&&d>=from&&d<=to;
+   const inPeriod=d=>typeof d==='string'&&d>=from&&d<=to,entries=rows.flatMap(o=>paymentEntries(o).map(e=>({...e,orderId:o.id}))),received=entries.filter(e=>e.type==='receipt'&&inPeriod(e.date)).reduce((n,e)=>n+e.amount,0),refunded=entries.filter(e=>e.type==='refund'&&inPeriod(e.date)).reduce((n,e)=>n+e.amount,0);
    cash[currency]={
-    received:rows.filter(o=>inPeriod(o.details.paidOn)).reduce((sum,o)=>sum+o.total,0),
-    undated:rows.filter(o=>!o.details.paidOn).map(o=>({id:o.id,total:o.total})),
+    received,refunded,net:received-refunded,
+    undated:entries.filter(e=>!e.date).map(e=>({id:e.orderId,total:e.amount,type:e.type})),
     expenses:es.filter(e=>e.currency===currency&&!e.voided).reduce((sum,e)=>sum+e.amount,0)
    };
   }
@@ -348,7 +348,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   if(b.selected)await q(db,'INSERT OR IGNORE INTO favorites(id,user_id,product_id) VALUES(?,?,?)',crypto.randomUUID(),user,b.id).run();else await q(db,'DELETE FROM favorites WHERE user_id=? AND product_id=?',user,b.id).run();return reply({ok:true});
  }
  if(path==='/api/orders'&&req.method==='GET'){
-  if(!user)fail('Connexion requise.',401);return reply({orders:(await q(db,'SELECT id,user_id,customer,country,currency,total,status,paid,demo,created FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 200',user).all()).results});
+  if(!user)fail('Connexion requise.',401);return reply({orders:(await q(db,'SELECT id,user_id,customer,country,currency,total,status,paid,demo,created,details FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 200',user).all()).results.map(({details,...o})=>({...o,shippingPending:!!parseCosts(details).shippingPending,paymentSummary:paymentSummary({...o,details})}))});
  }
  if(path.startsWith('/api/order/')&&req.method==='GET'){
   if(!user)fail('Connexion requise.',401);const o=await orderDetail(db,path.split('/').pop(),admin);if(!o||(!admin&&o.user_id!==user))fail('Commande introuvable.',404);return reply(o);
@@ -360,12 +360,12 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   const duplicate=await q(db,'SELECT id FROM orders WHERE user_id=? AND request_key=?',owner,key).first();if(duplicate)return reply(await orderDetail(db,duplicate.id));
   const customer=str(b.customer,2,100),phone=str(b.phone,6,30),address=b.deliveryMode==='whatsapp'?'':str(b.address,8,500);if(!/^[+\d\s().-]+$/.test(phone)||phone.replace(/\D/g,'').length<6)fail('Numéro de téléphone invalide.');
   if(!Array.isArray(b.items)||!b.items.length||b.items.length>30)fail('Panier invalide.');
-  const cfg=await configuration(db),zone=cfg.zones.find(z=>z.id===b.zone&&z.enabled&&z.confirmed!==false);if(!zone||(b.country&&b.country!==zone.country)||!matchingZones(cfg.zones,zone.country,b.city,b.neighborhood||zone.neighborhood).some(z=>z.id===zone.id))fail('La ville ou le quartier ne correspond pas à une zone de livraison active.');const methods=paymentMethods(zone.country,cfg.payments,zone),method=methods.find(m=>m.id===(b.payment||'agreement'));if(!method)fail('Ce moyen de paiement n’est pas disponible pour cette zone.');const paymentTest=method.online&&method.test;if(method.online&&!paymentTest)fail('Ce paiement en ligne n’est pas encore activé.');
+  const cfg=await configuration(db),configured=cfg.zones.find(z=>z.id===b.zone&&z.enabled&&z.confirmed!==false),country=configured?.country||b.country,zone=checkoutDestinations(cfg,country,b.city,b.neighborhood||configured?.neighborhood).find(z=>z.id===b.zone);if(!zone||(b.country&&b.country!==zone.country)||!!zone.quoteRequested!==!!b.quoteRequested)fail('La ville ou le quartier ne correspond pas à une zone de livraison active.');const methods=paymentMethods(zone.country,cfg.payments,zone),method=methods.find(m=>m.id===(b.payment||'agreement'));if(!method)fail('Ce moyen de paiement n’est pas disponible pour cette zone.');const paymentTest=method.online&&method.test;if(method.online&&!paymentTest)fail('Ce paiement en ligne n’est pas encore activé.');
   const rules=checkoutRules(cfg);if(!rules.enabled)fail('Les commandes sont temporairement suspendues.');
   if(b.settingsRevision!==cfg.revision)fail('Les conditions de commande ont changé. Revenez au sac pour les actualiser.',409);
   if(b.reviewConfirmed!==true)fail('Vérifiez le récapitulatif avant de confirmer.');
   let details;try{details=contactDetails(b,zone.country,{...rules,zoneNeighborhood:zone.neighborhood||(zone.coversNeighborhood?zone.name:'')})}catch(e){fail(e.message)}
-  details.confirmationMessage=rules.confirmationMessage;details.paymentMode=method.id;if(paymentTest){details.paymentTest=true;details.paymentMethod=b.payment}
+  details.confirmationMessage=rules.confirmationMessage;details.paymentMode=method.id;if(method.id==='agreement'){details.commercialAgreementRequired=true;details.shippingPending=!!zone.quoteRequested;}if(paymentTest){details.paymentTest=true;details.paymentMethod=b.payment}
   const selected=[],seen=new Set();for(const line of b.items){str(line.id);if(seen.has(line.id))fail('Variante répétée.');seen.add(line.id);num(line.qty,20);if(line.qty<1)fail('Quantité invalide.');const p=await q(db,'SELECT v.*,p.name,p.category,p.eur,p.xof,p.active,p.demo,p.revision,p.merchandising,p.costs FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=?',line.id).first();if(!p||!p.active||p.stock<line.qty)fail('Stock insuffisant : actualisez le panier.',409);if(p.demo&&!admin)fail('Les articles de démonstration ne sont pas à vendre.');selected.push({...p,qty:line.qty,price:effectivePrice(p,zone.currency)})}
   const quote=promotionQuote(selected,cfg,zone.currency,zone.fee,zone.country),subtotal=quote.subtotal,total=quote.total;if(quote.savings)details.pricing={regularSubtotal:quote.regularSubtotal,productDiscount:quote.productDiscount,shippingBase:quote.shippingBase,shippingDiscount:quote.shippingDiscount,applied:quote.applied.map(x=>({id:x.id,title:x.title,discount:x.discount}))};if(subtotal<(zone.currency==='EUR'?rules.minimumEUR:rules.minimumXOF))fail('Le minimum de commande hors livraison n’est pas atteint.');if(b.total!==total||b.currency!==zone.currency)fail('Le prix ou la livraison a changé. Actualisez avant de confirmer.',409);
   await enforceRateLimit(db,'order-ip',clientIp(req),5,15*60*1000);
@@ -378,12 +378,45 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   statements.push(q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE NOT EXISTS(SELECT 1 FROM settings WHERE id=1 AND revision=?)",crypto.randomUUID(),cfg.revision));
   try{await db.batch(statements)}catch{const retry=await q(db,'SELECT id FROM orders WHERE user_id=? AND request_key=?',owner,key).first();if(retry)return reply(await orderDetail(db,retry.id));fail('Le stock a changé. Actualisez le panier.',409)}return reply(await orderDetail(db,id),201);
  }
+ if(path==='/api/admin/order/payment'&&req.method==='POST'){
+  const b=await json(req),o=await orderDetail(db,str(b.id),true);if(!o)fail('Commande introuvable.',404);
+  if(o.demo)fail('Les commandes de démonstration ne sont pas encaissables.');
+  const key=str(b.key,10,100),entries=paymentEntries(o);
+  if(!Array.isArray(o.details.paymentLedger)&&o.paid&&!o.details.paidOn)fail('Renseignez la date de l’ancien paiement avant d’utiliser le registre.',409);
+  if(entries.some(e=>e.id===key))return reply(o);
+  if(b.expectedRevision!==o.revision)fail('Rechargez la commande avant d’enregistrer un versement.',409);
+  const type=b.type,amount=num(b.amount),date=str(b.date,10,10),parsed=new Date(date),method=str(b.method,2,40),reference=str(b.reference||'',0,120),note=str(b.note||'',0,300);
+  if(!['receipt','refund'].includes(type)||!amount||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)||!Number.isFinite(+parsed)||parsed.toISOString().slice(0,10)!==date||date>new Date().toISOString().slice(0,10))fail('Montant, type ou date invalide.');
+  if(!['cash','transfer','wave','orange_money','card','paypal','manual'].includes(method))fail('Mode de versement invalide.');
+  const current=paymentSummary(o);
+  if(type==='receipt'&&(cancelledOrder(o)||refundedOrder(o)||current.provisional||o.details.commercialAgreementRequired&&!o.details.commercialAgreement||amount>Math.max(0,o.total-current.gross)))fail('Ce versement dépasse le solde ou la commande n’est pas prête à être encaissée.',409);
+  if(type==='refund'&&(amount>current.received||!note))fail('Le remboursement doit être justifié et ne peut pas dépasser le montant encaissé.',409);
+  const now=new Date().toISOString(),entry={id:key,type,amount,date,method,reference,note,recordedAt:now},details={...o.details,paymentLedger:[...entries,entry]},next=paymentSummary({...o,paymentSummary:null,details}),paid=next.gross===o.total&&next.refunded===0?1:0;
+  // Do not infer payment approval from partial receipts: the manager records that decision separately.
+  const statements=[q(db,'UPDATE orders SET paid=?,details=?,revision=revision+1 WHERE id=? AND revision=?',paid,JSON.stringify(details),o.id,o.revision),q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID()),q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),o.id,o.status,type==='receipt'?'Versement enregistré.':'Remboursement enregistré.',now)];
+  try{await db.batch(statements)}catch{fail('Commande modifiée simultanément. Rechargez.',409)}return reply(await orderDetail(db,o.id,true),201);
+ }
+ if(path==='/api/admin/order/commercial'&&req.method==='PATCH'){
+  const b=await json(req),o=await orderDetail(db,str(b.id),true);if(!o)fail('Commande introuvable.',404);
+  if(!['Nouvelle','Adresse à confirmer'].includes(o.status))fail('Les conditions d’une commande validée sont figées.',409);
+  if(b.expectedRevision!==o.revision)fail('Rechargez la commande avant de modifier ses conditions.',409);
+  if(b.customerAgreed!==true)fail('Confirmez l’accord explicite de la cliente.');
+  const shipping=num(b.shipping),terms=str(b.terms,3,500),total=o.subtotal+shipping;
+  if(paymentSummary(o).gross>0&&total!==o.total)fail('Régularisez le paiement enregistré avant de modifier le total.',409);
+  const now=new Date().toISOString(),details={...o.details,shippingPending:false,commercialAgreement:{shipping,terms,agreedAt:now},commercialHistory:[...(o.details.commercialHistory||[]),{from:o.details.shippingPending?null:o.shipping,to:shipping,previousTotal:o.total,total,terms,created:now}]};
+  if(details.pricing&&shipping!==o.shipping)details.pricing={...details.pricing,shippingBase:shipping,shippingDiscount:0};
+  const statements=[q(db,'UPDATE orders SET shipping=?,total=?,details=?,revision=revision+1 WHERE id=? AND revision=?',shipping,total,JSON.stringify(details),o.id,o.revision),q(db,"INSERT INTO products(id,name,category,description,eur,xof,image,created) SELECT ?, '', '', '', -1, 0, '', '' WHERE changes()=0",crypto.randomUUID()),q(db,'INSERT INTO order_events(id,order_id,status,note,created) VALUES(?,?,?,?,?)',crypto.randomUUID(),o.id,o.status,'Conditions commerciales convenues avec la cliente.',now)];
+  try{await db.batch(statements)}catch{fail('Commande modifiée simultanément. Rechargez.',409)}return reply(await orderDetail(db,o.id,true));
+ }
  if(path==='/api/admin/order'&&req.method==='PATCH'){
   const b=await json(req);const old=await orderDetail(db,str(b.id),true);if(!old)fail('Commande introuvable.',404);
+  if(b.status==='Validée'&&old.status!=='Validée'&&(old.details.shippingPending||old.details.commercialAgreementRequired&&!old.details.commercialAgreement))fail('Enregistrez le tarif de livraison et l’accord commercial de la cliente avant validation.',409);
   const transitions=ORDER_TRANSITIONS;
   if(b.status!==old.status&&!transitions[old.status]?.includes(b.status))fail('Transition de statut non autorisée.');
-  const paid=b.paid?1:0;
-  if(cancelledOrder({status:b.status})&&(paid||old.paid))fail('Une commande encaissée doit être traitée avant rejet ou annulation.');
+  const ledgerManaged=Array.isArray(old.details.paymentLedger)||old.details.paymentMode==='agreement';
+  if(ledgerManaged&&b.paid!==undefined&&!!b.paid!==!!old.paid)fail('Utilisez le registre des versements pour modifier les encaissements.',409);
+  const paid=ledgerManaged?old.paid:b.paid?1:0;
+  if(cancelledOrder({status:b.status})&&(paid||old.paid||paymentSummary(old).received>0))fail('Une commande encaissée doit être traitée avant rejet ou annulation.');
   const note=str(b.note||'',0,500),deliveryLocation=b.deliveryLocation===undefined?String(old.details?.deliveryLocation||''):str(b.deliveryLocation||'',0,120),estimatedDelivery=b.estimatedDelivery===undefined?String(old.details?.estimatedDelivery||''):str(b.estimatedDelivery||'',0,120),courierName=b.courierName===undefined?String(old.details?.courierName||''):str(b.courierName||'',0,100),correctionReason=b.costCorrectionReason===undefined?'':str(b.costCorrectionReason,5,300),corrections=[];if(b.status==='Rejetée'&&old.status!=='Rejetée'&&!note)fail('Indiquez le motif du rejet, visible par le client.');
   if(b.expectedStatus!==undefined&&(b.expectedStatus!==old.status||b.expectedPaid!==old.paid))fail('Commande modifiée : rechargez avant de sauvegarder.',409);
   if(b.expectedRevision!==undefined&&b.expectedRevision!==old.revision)fail('Commande modifiée : rechargez avant de sauvegarder.',409);
@@ -391,6 +424,7 @@ export async function handleApi(req,env,identityProvider=customerIdentity){
   let address=old.address,details=old.details;
   if(!paid&&old.paid)details={...details,paidOn:null};
   if(b.paidOn!==undefined){
+    if(ledgerManaged)fail('La date d’un versement appartient au registre.',409);
    const day=b.paidOn,parsed=new Date(day);
    if(!paid||typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(+parsed)||parsed.toISOString().slice(0,10)!==day||day>new Date().toISOString().slice(0,10))fail('Indiquez une date d’encaissement valide, non future.');
    if(day!==details.paidOn)details={...details,paidOn:day,paymentDateHistory:[...(details.paymentDateHistory||[]),{from:details.paidOn||null,to:day,recordedAt:new Date().toISOString()}]};

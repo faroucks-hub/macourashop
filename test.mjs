@@ -9,7 +9,7 @@ import {ORDER_TRANSITIONS,cancelledOrder,refundedOrder,financeSummary,orderFigur
 import {activityPDF,activityWorkbook} from './reports.mjs';
 import ExcelJS from 'exceljs';
 import {receiptPDF} from './receipt.mjs';
-import { checkoutRules, contactDetails, cartSummary, effectivePrice, productBadges, productMarginPreview, orderWhatsappLink, whatsappDigits, paymentMethods, promotionQuote, productOffer, zoneCity, citySuggestions, matchingZones, CITY_SUGGESTIONS, configuredPayments } from './commerce.mjs';
+import { checkoutRules, contactDetails, cartSummary, effectivePrice, productBadges, productMarginPreview, orderWhatsappLink, whatsappDigits, paymentMethods, promotionQuote, productOffer, zoneCity, citySuggestions, matchingZones, CITY_SUGGESTIONS, configuredPayments, checkoutDestinations } from './commerce.mjs';
 import {STANDARD_SIZES,DEFAULT_COLORS,paletteFor,stockDraft,selectedVariants,availableVariant,variantKey} from './variants.mjs';
 import {cancellationWindow,returnWindow} from './operations.mjs';
 
@@ -673,13 +673,13 @@ test('Audit financier 3/4 : achat, acheminement, livraison et marge',()=>{
  const o={id:'o1',currency:'EUR',subtotal:10000,shipping:500,total:10500,delivery_cost:300,status:'Livrée',paid:1,demo:0,details:{}};
  const lines=[{order_id:'o1',quantity:2,costs:{purchase:1500,transport:100}},{order_id:'o1',quantity:1,costs:{purchase:1000,transport:0}}];
  assert.deepEqual(orderFigures(o,lines),{purchase:4000,transport:200,delivery:300,merchandiseMargin:5800,margin:6000});
- assert.deepEqual(financeSummary([o],lines,[],'EUR'),{purchase:4000,transport:500,orders:1,ordered:10500,received:10500,outstanding:0,deliveredSales:10500,knownMargin:6000,incomplete:0,overhead:0,estimatedResult:6000});
+ assert.deepEqual(financeSummary([o],lines,[],'EUR'),{purchase:4000,transport:500,orders:1,provisional:0,ordered:10500,received:10500,outstanding:0,refunded:0,deliveredSales:10500,knownMargin:6000,incomplete:0,overhead:0,estimatedResult:6000});
 });
 test('Audit financier 4/4 : annulation et remboursement exclus des finances',()=>{
  const base={currency:'EUR',subtotal:10000,shipping:500,total:10500,delivery_cost:300,status:'Livrée',paid:1,demo:0},line=id=>({order_id:id,quantity:1,costs:{purchase:4000,transport:200}});
  const refunded={...base,id:'retour',details:JSON.stringify({returnRequest:{status:'Remboursé'}})},cancelled={...base,id:'annulation',status:'Annulée',paid:0,details:'{}'};
  assert.equal(refundedOrder(refunded),true);assert.equal(orderFigures(refunded,[line('retour')]).margin,null);
- const summary=financeSummary([refunded,cancelled],[line('retour'),line('annulation')],[],'EUR');assert.deepEqual(summary,{purchase:0,transport:0,orders:0,ordered:0,received:0,outstanding:0,deliveredSales:0,knownMargin:0,incomplete:0,overhead:0,estimatedResult:0});
+ const summary=financeSummary([refunded,cancelled],[line('retour'),line('annulation')],[],'EUR');assert.deepEqual(summary,{purchase:0,transport:0,orders:0,provisional:0,ordered:0,received:0,outstanding:0,refunded:10500,deliveredSales:0,knownMargin:0,incomplete:0,overhead:0,estimatedResult:0});
  const report=activityReport([refunded,cancelled],{currency:'EUR'});assert.equal(report.summaries.EUR.activeCount,0);assert.equal(report.summaries.EUR.received,0);
 });
 for(const deliveryMode of ['address','whatsapp'])test('Parcours client complet sans redirection : '+deliveryMode,async()=>{
@@ -688,7 +688,7 @@ for(const deliveryMode of ['address','whatsapp'])test('Parcours client complet s
  const source=(await readFile('app.js','utf8')).replace(/^import .*\n/gm,'').split("$('#cartBtn').onclick=openCart;")[0];
  const bootstrap=(await t.call('/api/bootstrap')).data;
  data.payment='cod';
- const context={document:{querySelector:get,querySelectorAll:()=>[]},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},FormData:class{constructor(){return Object.entries(data)}},setTimeout(){},Intl,ORDER_TRANSITIONS,cancelledOrder,crypto,TextEncoder,checkoutRules,contactDetails,cartSummary,effectivePrice,visibleBadges,filterCatalogue,cartAdditionError,productBadges,productOffer,promotionQuote,orderWhatsappLink,whatsappDigits,paymentMethods,zoneCity,citySuggestions,matchingZones,CITY_SUGGESTIONS,PAYMENT_LABELS:{cod:'Paiement à la livraison'},STANDARD_SIZES,DEFAULT_COLORS,paletteFor,variantKey,stockDraft,selectedVariants,availableVariant,fetch:async(path,opts)=>{const result=await t.call(path,opts.method,opts.body?JSON.parse(opts.body):undefined);return {ok:result.status<400,json:async()=>result.data}}};
+ const context={document:{querySelector:get,querySelectorAll:()=>[]},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},FormData:class{constructor(){return Object.entries(data)}},setTimeout(){},Intl,ORDER_TRANSITIONS,cancelledOrder,crypto,TextEncoder,checkoutRules,contactDetails,cartSummary,effectivePrice,visibleBadges,filterCatalogue,cartAdditionError,productBadges,productOffer,promotionQuote,orderWhatsappLink,whatsappDigits,paymentMethods,zoneCity,citySuggestions,matchingZones,checkoutDestinations,CITY_SUGGESTIONS,PAYMENT_LABELS:{cod:'Paiement à la livraison'},STANDARD_SIZES,DEFAULT_COLORS,paletteFor,variantKey,stockDraft,selectedVariants,availableVariant,fetch:async(path,opts)=>{const result=await t.call(path,opts.method,opts.body?JSON.parse(opts.body):undefined);return {ok:result.status<400,json:async()=>result.data}}};
  runInNewContext(source+"\nshowRecord=show;mountDetailGallery=()=>{};bindProductCards=()=>{};"+"\nstate="+JSON.stringify(bootstrap)+";cart=[{id:"+JSON.stringify(t.v.id)+",qty:1}];checkoutDraft="+JSON.stringify(data)+";checkout();",context);
  get('#deliveryCountry').value='CI';get('#deliveryCity').value='Abidjan';get('#neighborhood').value='Quartier test';get('#deliveryZone').value='ci';runInNewContext("checkoutDraft.payment='cod'",context);get('#deliveryZone').onchange();
  assert.equal(get('#reviewOrder').disabled,false);
@@ -1022,6 +1022,8 @@ test('Commande internationale sans paiement : migration de l’ancien mode manue
  const res=await t.call('/api/orders','POST',order(t.v,{zone:'sn',country:'SN',city:'Dakar',payment:'agreement',total:46000,settingsRevision:2}),'client');
  assert.equal(res.status,201);assert.equal(res.data.payment,'agreement');assert.equal(res.data.paid,0);assert.equal(res.data.status,'Nouvelle');assert.equal(res.data.shipping,3500);
  assert.equal((await t.call('/api/admin/order','PATCH',{id:res.data.id,status:'Validée',paid:false},'client')).status,403);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:res.data.id,status:'Validée',paid:false})).status,409);
+ const agreement=await t.call('/api/admin/order/commercial','PATCH',{id:res.data.id,expectedRevision:res.data.revision,shipping:3000,terms:'Avance convenue avec la cliente',customerAgreed:true});assert.equal(agreement.status,200);assert.equal(agreement.data.total,45500);
  assert.equal((await t.call('/api/admin/order','PATCH',{id:res.data.id,status:'Validée',paid:false})).status,200);
  assert.ok(paymentMethods('SN',{agreement:true,cod:false},{cod:true}).every(m=>m.id==='agreement'));
 });
@@ -1032,4 +1034,27 @@ test('Administration : ajout de ville libre et refus des doublons tarifaires',as
  const fresh=(await t.call('/api/bootstrap')).data.settings;
  assert.ok(fresh.zones.some(x=>x.city==='Ville ajoutée'));
  assert.equal((await t.call('/api/admin/settings','PUT',{...fresh,zones:[...fresh.zones,{...z,id:'dup',city:'Ville ajoutee'}]})).status,400);
+});
+
+test('Transport à convenir et registre : accord, avances, remboursement, confidentialité et annulation',async()=>{
+ const t=await ready(),cfg=(await t.call('/api/bootstrap')).data.settings;
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,payments:{agreement:true,cod:false}})).status,200);
+ const body=order(t.v,{zone:'quote:BF',country:'BF',city:'Ville libre',payment:'agreement',quoteRequested:true,total:42500,settingsRevision:2});
+ const res=await t.call('/api/orders','POST',body,'client');assert.equal(res.status,201,JSON.stringify(res.data));let o=res.data;
+ assert.equal(o.details.shippingPending,true);assert.equal(o.paymentSummary.provisional,true);assert.equal(o.paymentSummary.outstanding,0);
+ const move=(amount,extra={})=>({id:o.id,key:crypto.randomUUID(),expectedRevision:o.revision,type:'receipt',amount,date:new Date().toISOString().slice(0,10),method:'transfer',reference:'PRIVATE-REF',note:'',...extra});
+ assert.equal((await t.call('/api/admin/order/payment','POST',move(10000))).status,409);
+ assert.equal((await t.call('/api/admin/order/commercial','PATCH',{id:o.id,expectedRevision:o.revision,shipping:1500,terms:'Acompte puis solde',customerAgreed:false})).status,400);
+ let a=await t.call('/api/admin/order/commercial','PATCH',{id:o.id,expectedRevision:o.revision,shipping:1500,terms:'Acompte puis solde',customerAgreed:true});assert.equal(a.status,200);o=a.data;assert.equal(o.total,44000);
+ const m=move(10000);a=await t.call('/api/admin/order/payment','POST',m);assert.equal(a.status,201,JSON.stringify(a.data));o=a.data;assert.equal(o.paymentSummary.received,10000);assert.equal(o.paymentSummary.outstanding,34000);assert.equal(o.paid,0);
+ assert.equal((await t.call('/api/admin/order/payment','POST',m)).data.paymentSummary.received,10000);
+ assert.equal((await t.call('/api/admin/order/payment','POST',move(34001))).status,409);
+ assert.equal((await t.call('/api/admin/order/payment','POST',move(10001,{type:'refund',note:'Retour'}))).status,409);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Annulée',paid:false})).status,400);
+ const f=(await t.call('/api/admin/finances')).data;assert.equal(f.cash.XOF.received,10000);
+ const publicOrder=await t.call('/api/order/'+o.id,'GET',undefined,'client');assert.equal(publicOrder.status,200);assert.equal(publicOrder.data.paymentSummary.received,10000);assert.ok(!JSON.stringify(publicOrder.data).includes('PRIVATE-REF'));
+ a=await t.call('/api/admin/order/payment','POST',move(10000,{type:'refund',note:'Annulation convenue'}));assert.equal(a.status,201);o=a.data;assert.equal(o.paymentSummary.received,0);
+ assert.equal((await t.call('/api/order/'+o.id+'/cancel','POST',{},'client')).status,200);
+ const stored=JSON.parse(t.sqlite.prepare('SELECT details FROM orders WHERE id=?').get(o.id).details);assert.equal(stored.paymentLedger.length,2);
+ const after=(await t.call('/api/admin/finances')).data;assert.equal(after.cash.XOF.refunded,10000);assert.equal(after.cash.XOF.net,0);
 });
