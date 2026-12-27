@@ -51,8 +51,9 @@ class Prepared{
  async run(){const rows=await this.execute();return {results:normalized(rows),meta:{changes:rows.count||0}}}
 }
 
-export function supabaseDatabase(env){
- const sql=connection(env);
+export function supabaseDatabase(env){return databaseFromClient(connection(env))}
+// The same SQL adapter can also be exercised with an isolated PostgreSQL test engine.
+export function databaseFromClient(sql){
  return {
   prepare(statement){return new Prepared(sql,statement)},
   async batch(items){

@@ -9,7 +9,7 @@ import {ORDER_TRANSITIONS,cancelledOrder,refundedOrder,financeSummary,orderFigur
 import {activityPDF,activityWorkbook} from './reports.mjs';
 import ExcelJS from 'exceljs';
 import {receiptPDF} from './receipt.mjs';
-import { checkoutRules, contactDetails, cartSummary, effectivePrice, productBadges, productMarginPreview, orderWhatsappLink, whatsappDigits, paymentMethods, promotionQuote, productOffer } from './commerce.mjs';
+import { checkoutRules, contactDetails, cartSummary, effectivePrice, productBadges, productMarginPreview, orderWhatsappLink, whatsappDigits, paymentMethods, promotionQuote, productOffer, zoneCity, citySuggestions, matchingZones, CITY_SUGGESTIONS, configuredPayments, checkoutDestinations } from './commerce.mjs';
 import {STANDARD_SIZES,DEFAULT_COLORS,paletteFor,stockDraft,selectedVariants,availableVariant,variantKey} from './variants.mjs';
 import {cancellationWindow,returnWindow} from './operations.mjs';
 
@@ -235,15 +235,15 @@ test('Vue d’ensemble rétablie et compteurs financiers limités aux indicateur
  const nodes=new Map(),get=s=>{if(!nodes.has(s))nodes.set(s,{classList:{toggle(){}},addEventListener(){}});return nodes.get(s)};
  const context={document:{querySelector:get,querySelectorAll:()=>[]},localStorage:{getItem(){}},Intl,setTimeout(){},ORDER_TRANSITIONS,cancelledOrder,refundedOrder,orderFigures,managementRisks,location:{hash:''},activityReport};
  await runInNewContext(source+"\nshowRecord=show;mountDetailGallery=()=>{};bindProductCards=()=>{};"+"\nmanagement={products:[],settings:{zones:[]}};api=async()=>activityReport([]);renderOverview(document.querySelector('#adminContent'));",context);
- const html=get('#adminContent').innerHTML;assert.match(html,/Points d’attention/);assert.match(html,/Aucun point d’attention détecté/);assert.match(html,/Commandes en cours/);assert.match(html,/Produits publiés/);assert.match(html,/Rapport & téléchargements/);assert.equal((html.match(/<article>/g)||[]).length,4);for(const removed of ['Dernières commandes','setup-cards','status-counters','activityFilters','reliability-grid'])assert.ok(!html.includes(removed));
+ const html=get('#adminContent').innerHTML;assert.match(html,/Points d’attention/);assert.match(html,/Aucun point d’attention détecté/);assert.match(html,/Commandes en cours/);assert.match(html,/Produits publiés/);assert.match(html,/Rapport & téléchargements/);assert.equal((html.match(/<article(?:\s[^>]*)?>/g)||[]).length,4);for(const removed of ['Dernières commandes','setup-cards','status-counters','activityFilters','reliability-grid'])assert.ok(!html.includes(removed));
  runInNewContext("this.counters=financeCounters({EUR:{orders:2,deliveredSales:5000,received:2000,estimatedResult:null,incomplete:1},XOF:{orders:0,deliveredSales:0,received:0,estimatedResult:0,incomplete:0}});",context);
- assert.equal((context.counters.match(/<article>/g)||[]).length,12);assert.match(context.counters,/Incomplet/);assert.match(context.counters,/Ventes livrées/);
+ assert.equal((context.counters.match(/<article(?:\s[^>]*)?>/g)||[]).length,12);assert.match(context.counters,/Incomplet/);assert.match(context.counters,/Ventes livrées/);
 });
 test('Finances simplifiées : devise unique, quatre indicateurs, coûts manquants actionnables',async()=>{
  const source=(await readFile('app.js','utf8')).replace(/^import .*\n/gm,'').split("$('#cartBtn').onclick=openCart;")[0];
  const context={document:{querySelector:()=>({addEventListener(){},classList:{toggle(){}}}),querySelectorAll:()=>[]},localStorage:{getItem(){}},Intl,setTimeout(){},ORDER_TRANSITIONS,cancelledOrder,refundedOrder,orderFigures,managementRisks,location:{hash:''}};
  runInNewContext(source+"\nthis.output=financeWorkspace({EUR:{orders:1,ordered:5000,received:5000,outstanding:0,deliveredSales:5000,purchase:null,transport:null,knownMargin:0,overhead:0,incomplete:1,estimatedResult:null}},'EUR');",context);
- assert.equal((context.output.match(/<article>/g)||[]).length,4);assert.match(context.output,/Calcul en attente/);assert.match(context.output,/montants manquants/);assert.match(context.output,/commande reste modifiable même après livraison/);assert.match(context.output,/id="financeMissingCosts"/);assert.match(context.output,/Comprendre le calcul/);assert.doesNotMatch(context.output,/FCFA|Incomplet/);
+ assert.equal((context.output.match(/<article(?:\s[^>]*)?>/g)||[]).length,4);assert.match(context.output,/Calcul en attente/);assert.match(context.output,/montants manquants/);assert.match(context.output,/commande reste modifiable même après livraison/);assert.match(context.output,/id="financeMissingCosts"/);assert.match(context.output,/Comprendre le calcul/);assert.doesNotMatch(context.output,/FCFA|Incomplet/);
  assert.match(source,/id="expenseForm"/);assert.match(source,/renderFinances\(root\)/);assert.match(source,/data-finance-currency/);
 });
 test('Stock par modèle : sommes exactes, alertes par variante et Catalogue avant Stock',async()=>{
@@ -377,7 +377,7 @@ async function setup(){const sqlite=new DatabaseSync(':memory:');sqlite.exec('PR
  const raw=async(path,method,body,headers={},who='owner')=>{const h={origin:ORIGIN,'x-vercel-forwarded-for':'203.0.113.10',...headers};if(who)h['x-test-user']=who;return invoke(new Request(ORIGIN+path,{method,headers:h,body}))};
  return {call,raw,sqlite,DB,env,objects};}
 const product={name:'Robe essai',category:'Robes',description:'Données synthétiques de test uniquement',eur:6500,xof:42500,image:'',active:true,variants:[{size:'M',color:'Prune',stock:2}]};
-const settings={revision:0,zones:[{id:'ci',name:'Zone test',country:'CI',fee:2500,delay:'Délai test',enabled:true,cod:true},{id:'fr',name:'Zone France test',country:'FR',fee:500,delay:'Délai test',enabled:true,cod:true}],social:{}};
+const settings={revision:0,zones:[{id:'ci',name:'Zone test',country:'CI',city:'Abidjan',fee:2500,delay:'Délai test',enabled:true,cod:true},{id:'fr',name:'Zone France test',country:'FR',city:'Paris',fee:500,delay:'Délai test',enabled:true,cod:true}],payments:{agreement:false,cod:true},social:{}};
 test('Sécurité admin : les anciens en-têtes oai ne donnent aucun accès',async()=>{
  const t=await setup(),headers={origin:ORIGIN,'oai-authenticated-user-id':'attacker','oai-authenticated-user-email':'owner@example.test'};
  const res=await worker.fetch(new Request(ORIGIN+'/api/admin/finances',{headers}),t.env);
@@ -588,7 +588,7 @@ test('Carrousel : exclut produits du sac et épuisés, ouvre le choix sans vider
 test('Commande : coordonnées complètes conservées et accessibles uniquement au bon compte',async()=>{
  const t=await ready(),extra={deliveryMode:'address',neighborhood:'Quartier test',city:'Abidjan',postalCode:'',email:'cliente@example.test',landmark:'Repère test',note:'Instructions test'};
  const result=await t.call('/api/orders','POST',order(t.v,extra),'client');assert.equal(result.status,201);
- assert.deepEqual(result.data.details,{...extra,confirmationMessage:''});
+ assert.deepEqual(result.data.details,{...extra,confirmationMessage:'',paymentMode:'cod'});
  assert.equal((await t.call('/api/order/'+result.data.id,'GET',null,'other')).status,404);
  assert.equal((await t.call('/api/order/'+result.data.id)).data.details.email,extra.email);
 });
@@ -616,7 +616,7 @@ test('Tarifs révisés : anciennes conditions refusées et montant exact accept�
 test('Paiement : désactivation globale et faux moyens en ligne refusés',async()=>{
  const t=await ready(),cfg=(await t.call('/api/bootstrap')).data.settings;
  assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,payments:{cod:true,card:true}})).status,400);
- assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,payments:{cod:false}})).status,200);
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,payments:{agreement:false,cod:false}})).status,200);
  assert.equal((await t.call('/api/orders','POST',order(t.v,{settingsRevision:2}),'client')).status,400);
 });
 test('Règles conservées lors de modification des livraisons et message figé avec la commande',async()=>{
@@ -673,13 +673,13 @@ test('Audit financier 3/4 : achat, acheminement, livraison et marge',()=>{
  const o={id:'o1',currency:'EUR',subtotal:10000,shipping:500,total:10500,delivery_cost:300,status:'Livrée',paid:1,demo:0,details:{}};
  const lines=[{order_id:'o1',quantity:2,costs:{purchase:1500,transport:100}},{order_id:'o1',quantity:1,costs:{purchase:1000,transport:0}}];
  assert.deepEqual(orderFigures(o,lines),{purchase:4000,transport:200,delivery:300,merchandiseMargin:5800,margin:6000});
- assert.deepEqual(financeSummary([o],lines,[],'EUR'),{purchase:4000,transport:500,orders:1,ordered:10500,received:10500,outstanding:0,deliveredSales:10500,knownMargin:6000,incomplete:0,overhead:0,estimatedResult:6000});
+ assert.deepEqual(financeSummary([o],lines,[],'EUR'),{purchase:4000,transport:500,orders:1,provisional:0,ordered:10500,received:10500,outstanding:0,refunded:0,deliveredSales:10500,knownMargin:6000,incomplete:0,overhead:0,estimatedResult:6000});
 });
 test('Audit financier 4/4 : annulation et remboursement exclus des finances',()=>{
  const base={currency:'EUR',subtotal:10000,shipping:500,total:10500,delivery_cost:300,status:'Livrée',paid:1,demo:0},line=id=>({order_id:id,quantity:1,costs:{purchase:4000,transport:200}});
  const refunded={...base,id:'retour',details:JSON.stringify({returnRequest:{status:'Remboursé'}})},cancelled={...base,id:'annulation',status:'Annulée',paid:0,details:'{}'};
  assert.equal(refundedOrder(refunded),true);assert.equal(orderFigures(refunded,[line('retour')]).margin,null);
- const summary=financeSummary([refunded,cancelled],[line('retour'),line('annulation')],[],'EUR');assert.deepEqual(summary,{purchase:0,transport:0,orders:0,ordered:0,received:0,outstanding:0,deliveredSales:0,knownMargin:0,incomplete:0,overhead:0,estimatedResult:0});
+ const summary=financeSummary([refunded,cancelled],[line('retour'),line('annulation')],[],'EUR');assert.deepEqual(summary,{purchase:0,transport:0,orders:0,provisional:0,ordered:0,received:0,outstanding:0,refunded:10500,deliveredSales:0,knownMargin:0,incomplete:0,overhead:0,estimatedResult:0});
  const report=activityReport([refunded,cancelled],{currency:'EUR'});assert.equal(report.summaries.EUR.activeCount,0);assert.equal(report.summaries.EUR.received,0);
 });
 for(const deliveryMode of ['address','whatsapp'])test('Parcours client complet sans redirection : '+deliveryMode,async()=>{
@@ -688,9 +688,9 @@ for(const deliveryMode of ['address','whatsapp'])test('Parcours client complet s
  const source=(await readFile('app.js','utf8')).replace(/^import .*\n/gm,'').split("$('#cartBtn').onclick=openCart;")[0];
  const bootstrap=(await t.call('/api/bootstrap')).data;
  data.payment='cod';
- const context={document:{querySelector:get,querySelectorAll:()=>[]},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},FormData:class{constructor(){return Object.entries(data)}},setTimeout(){},Intl,ORDER_TRANSITIONS,cancelledOrder,crypto,TextEncoder,checkoutRules,contactDetails,cartSummary,effectivePrice,visibleBadges,filterCatalogue,cartAdditionError,productBadges,productOffer,promotionQuote,orderWhatsappLink,whatsappDigits,paymentMethods,PAYMENT_LABELS:{cod:'Paiement à la livraison'},STANDARD_SIZES,DEFAULT_COLORS,paletteFor,variantKey,stockDraft,selectedVariants,availableVariant,fetch:async(path,opts)=>{const result=await t.call(path,opts.method,opts.body?JSON.parse(opts.body):undefined);return {ok:result.status<400,json:async()=>result.data}}};
+ const context={document:{querySelector:get,querySelectorAll:()=>[]},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},FormData:class{constructor(){return Object.entries(data)}},setTimeout(){},Intl,ORDER_TRANSITIONS,cancelledOrder,crypto,TextEncoder,checkoutRules,contactDetails,cartSummary,effectivePrice,visibleBadges,filterCatalogue,cartAdditionError,productBadges,productOffer,promotionQuote,orderWhatsappLink,whatsappDigits,paymentMethods,zoneCity,citySuggestions,matchingZones,checkoutDestinations,CITY_SUGGESTIONS,PAYMENT_LABELS:{cod:'Paiement à la livraison'},STANDARD_SIZES,DEFAULT_COLORS,paletteFor,variantKey,stockDraft,selectedVariants,availableVariant,fetch:async(path,opts)=>{const result=await t.call(path,opts.method,opts.body?JSON.parse(opts.body):undefined);return {ok:result.status<400,json:async()=>result.data}}};
  runInNewContext(source+"\nshowRecord=show;mountDetailGallery=()=>{};bindProductCards=()=>{};"+"\nstate="+JSON.stringify(bootstrap)+";cart=[{id:"+JSON.stringify(t.v.id)+",qty:1}];checkoutDraft="+JSON.stringify(data)+";checkout();",context);
- get('#deliveryCountry').value='CI';get('#deliveryZone').value='ci';runInNewContext("checkoutDraft.payment='cod'",context);get('#deliveryZone').onchange();
+ get('#deliveryCountry').value='CI';get('#deliveryCity').value='Abidjan';get('#neighborhood').value='Quartier test';get('#deliveryZone').value='ci';runInNewContext("checkoutDraft.payment='cod'",context);get('#deliveryZone').onchange();
  assert.equal(get('#reviewOrder').disabled,false);
  assert.equal(get('#contactFields').hidden,false);
  assert.equal(get('#addressFields').hidden,deliveryMode!=='address');
@@ -707,7 +707,7 @@ for(const deliveryMode of ['address','whatsapp'])test('Parcours client complet s
  assert.deepEqual(JSON.parse(storage.get('macoura-cart-v2')),[]);
 });
 async function ready(){const t=await setup();assert.equal((await t.call('/api/admin/settings','PUT',settings)).status,200);assert.equal((await t.call('/api/admin/product','POST',product)).status,201);const data=(await t.call('/api/bootstrap')).data;return {...t,p:data.products[0],v:data.products[0].variants[0]}}
-const order=(v,extra={})=>({key:crypto.randomUUID(),customer:'Cliente de test',phone:'+0000000000',address:'Adresse fictive de test',deliveryMode:'address',neighborhood:'Quartier test',city:'Ville test',postalCode:'75001',email:'',landmark:'',note:'',reviewConfirmed:true,settingsRevision:1,zone:'ci',payment:'cod',currency:'XOF',total:45000,items:[{id:v.id,qty:1}],...extra});
+const order=(v,extra={})=>({key:crypto.randomUUID(),customer:'Cliente de test',phone:'+0000000000',address:'Adresse fictive de test',deliveryMode:'address',neighborhood:'Quartier test',city:extra.zone==='fr'?'Paris':'Abidjan',postalCode:'75001',email:'',landmark:'',note:'',reviewConfirmed:true,settingsRevision:1,zone:'ci',payment:'cod',currency:'XOF',total:45000,items:[{id:v.id,qty:1}],...extra});
 async function deliverAndPay(t,id){
  for(const status of ['Validée','Préparation','Expédiée','En livraison','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id,status,paid:status==='Livrée',paymentPrerequisiteVerified:!['Validée','Préparation'].includes(status)})).status,200,status);
 }
@@ -752,9 +752,9 @@ test('Une cliente ne peut pas lire une autre commande',async()=>{const t=await r
 test('Prix falsifié, devise incohérente et zone inconnue refusés',async()=>{const t=await ready();for(const extra of [{total:1},{currency:'EUR'},{zone:'unknown'},{payment:'mobile'}])assert.ok((await t.call('/api/orders','POST',order(t.v,extra),'client')).status>=400);assert.equal(t.sqlite.prepare('SELECT count(*) AS n FROM orders').get().n,0)});
 test('Commande EUR conserve les centimes',async()=>{const t=await ready();const result=await t.call('/api/orders','POST',order(t.v,{zone:'fr',currency:'EUR',total:7000}),'client');assert.equal(result.status,201);assert.equal(result.data.total,7000)});
 test('Livraison uniquement : prestataires non connectés refusés même avec anciens réglages',async()=>{
- assert.deepEqual(paymentMethods('FR',{}, {cod:true}).map(x=>x.id),['cod']);
- assert.deepEqual(paymentMethods('CI',{wave:true,testMode:true}, {cod:true}).map(x=>x.id),['cod']);
- assert.deepEqual(paymentMethods('FR',{franceCard:true,paypal:true},{cod:false}),[]);
+ assert.deepEqual(paymentMethods('FR',{}, {cod:true}).map(x=>x.id),['agreement']);
+ assert.deepEqual(paymentMethods('CI',{wave:true,testMode:true}, {cod:true}).map(x=>x.id),['agreement']);
+ assert.deepEqual(paymentMethods('FR',{agreement:false,franceCard:true,paypal:true},{cod:false}),[]);
  const t=await ready(),before=t.sqlite.prepare('SELECT stock FROM variants').get().stock;
  const wave=await t.call('/api/orders','POST',order(t.v,{payment:'wave'}),'client');
  assert.equal(wave.status,400);
@@ -992,4 +992,147 @@ test('Évolution : dates de livraison et de paiement, tests exclus et marge inco
  assert.equal(result.currencies.XOF.previous.delivered,45000);
  assert.equal(result.currencies.XOF.previous.margin,null);
  assert.deepEqual(result.currencies.EUR.missing,{delivery:1,payment:1});
+});
+
+test('Géographie : référentiel extensible, accents et priorité au secteur configuré',()=>{
+ const zones=[
+  {id:'a',country:'CI',city:'Abidjan',enabled:true,fee:2500},
+  {id:'c',country:'CI',city:'Abidjan',neighborhood:'Cocody',enabled:true,fee:1500},
+  {id:'b',country:'CI',city:'Bouaké',enabled:true,fee:4000},
+  {id:'x',country:'CI',city:'Nouvelle ville',enabled:false}
+ ];
+ assert.equal(matchingZones(zones,'CI','Bouake','Centre')[0].id,'b');
+ assert.deepEqual(matchingZones(zones,'CI','Abidjan','Cocody').map(z=>z.id),['c']);
+ assert.deepEqual(matchingZones(zones,'CI','Abidjan','Marcory').map(z=>z.id),['a']);
+ assert.deepEqual(matchingZones(zones,'CI','Autre ville','Centre'),[]);
+ assert.ok(citySuggestions('CI',zones).includes('Nouvelle ville'));
+ for(const country of ['CI','FR','BF','ML','BJ','SN','TG'])assert.ok(citySuggestions(country).length>=20);
+});
+test('Géographie : le serveur refuse un tarif Abidjan sur une commande à Bouaké',async()=>{
+ const t=await ready(),res=await t.call('/api/orders','POST',order(t.v,{city:'Bouaké'}),'client');
+ assert.equal(res.status,400);
+ assert.equal(t.sqlite.prepare('SELECT count(*) AS n FROM orders').get().n,0);
+ assert.equal(t.sqlite.prepare('SELECT stock FROM variants').get().stock,2);
+});
+test('Commande internationale sans paiement : migration de l’ancien mode manuel, validation gérant uniquement',async()=>{
+ const t=await ready(),cfg=(await t.call('/api/bootstrap')).data.settings;
+ assert.deepEqual(configuredPayments({cod:true}),{...configuredPayments({agreement:true,cod:false})});
+ const zones=[...cfg.zones,{id:'sn',name:'Dakar centre',city:'Dakar',country:'SN',fee:3500,delay:'À confirmer',enabled:true,confirmed:true,cod:false}];
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,zones,payments:{agreement:true,cod:false}})).status,200);
+ const res=await t.call('/api/orders','POST',order(t.v,{zone:'sn',country:'SN',city:'Dakar',payment:'agreement',total:46000,settingsRevision:2}),'client');
+ assert.equal(res.status,201);assert.equal(res.data.payment,'agreement');assert.equal(res.data.paid,0);assert.equal(res.data.status,'Nouvelle');assert.equal(res.data.shipping,3500);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:res.data.id,status:'Validée',paid:false},'client')).status,403);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:res.data.id,status:'Validée',paid:false})).status,409);
+ const agreement=await t.call('/api/admin/order/commercial','PATCH',{id:res.data.id,expectedRevision:res.data.revision,shipping:3000,terms:'Avance convenue avec la cliente',customerAgreed:true});assert.equal(agreement.status,200);assert.equal(agreement.data.total,45500);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:res.data.id,status:'Validée',paid:false})).status,200);
+ assert.ok(paymentMethods('SN',{agreement:true,cod:false},{cod:true}).every(m=>m.id==='agreement'));
+});
+test('Administration : ajout de ville libre et refus des doublons tarifaires',async()=>{
+ const t=await ready(),cfg=(await t.call('/api/bootstrap')).data.settings;
+ const z={id:'new',name:'Secteur test',city:'Ville ajoutée',country:'CI',fee:1000,delay:'1 jour',enabled:true,confirmed:true};
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,zones:[...cfg.zones,z]})).status,200);
+ const fresh=(await t.call('/api/bootstrap')).data.settings;
+ assert.ok(fresh.zones.some(x=>x.city==='Ville ajoutée'));
+ assert.equal((await t.call('/api/admin/settings','PUT',{...fresh,zones:[...fresh.zones,{...z,id:'dup',city:'Ville ajoutee'}]})).status,400);
+});
+
+test('Transport à convenir et registre : accord, avances, remboursement, confidentialité et annulation',async()=>{
+ const t=await ready(),cfg=(await t.call('/api/bootstrap')).data.settings;
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,payments:{agreement:true,cod:false}})).status,200);
+ const body=order(t.v,{zone:'quote:BF',country:'BF',city:'Ville libre',payment:'agreement',quoteRequested:true,total:42500,settingsRevision:2});
+ const res=await t.call('/api/orders','POST',body,'client');assert.equal(res.status,201,JSON.stringify(res.data));let o=res.data;
+ assert.equal(o.details.shippingPending,true);assert.equal(o.paymentSummary.provisional,true);assert.equal(o.paymentSummary.outstanding,0);
+ const move=(amount,extra={})=>({id:o.id,key:crypto.randomUUID(),expectedRevision:o.revision,type:'receipt',amount,date:new Date().toISOString().slice(0,10),method:'transfer',reference:'PRIVATE-REF',note:'',...extra});
+ assert.equal((await t.call('/api/admin/order/payment','POST',move(10000))).status,409);
+ assert.equal((await t.call('/api/admin/order/commercial','PATCH',{id:o.id,expectedRevision:o.revision,shipping:1500,terms:'Acompte puis solde',customerAgreed:false})).status,400);
+ let a=await t.call('/api/admin/order/commercial','PATCH',{id:o.id,expectedRevision:o.revision,shipping:1500,terms:'Acompte puis solde',customerAgreed:true});assert.equal(a.status,200);o=a.data;assert.equal(o.total,44000);
+ const m=move(10000);a=await t.call('/api/admin/order/payment','POST',m);assert.equal(a.status,201,JSON.stringify(a.data));o=a.data;assert.equal(o.paymentSummary.received,10000);assert.equal(o.paymentSummary.outstanding,34000);assert.equal(o.paid,0);
+ assert.equal((await t.call('/api/admin/order/payment','POST',m)).data.paymentSummary.received,10000);
+ assert.equal((await t.call('/api/admin/order/payment','POST',move(34001))).status,409);
+ assert.equal((await t.call('/api/admin/order/payment','POST',move(10001,{type:'refund',note:'Retour'}))).status,409);
+ assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status:'Annulée',paid:false})).status,400);
+ const f=(await t.call('/api/admin/finances')).data;assert.equal(f.cash.XOF.received,10000);
+ const publicOrder=await t.call('/api/order/'+o.id,'GET',undefined,'client');assert.equal(publicOrder.status,200);assert.equal(publicOrder.data.paymentSummary.received,10000);assert.ok(!JSON.stringify(publicOrder.data).includes('PRIVATE-REF'));
+ a=await t.call('/api/admin/order/payment','POST',move(10000,{type:'refund',note:'Annulation convenue'}));assert.equal(a.status,201);o=a.data;assert.equal(o.paymentSummary.received,0);
+ assert.equal((await t.call('/api/order/'+o.id+'/cancel','POST',{},'client')).status,200);
+ const stored=JSON.parse(t.sqlite.prepare('SELECT details FROM orders WHERE id=?').get(o.id).details);assert.equal(stored.paymentLedger.length,2);
+ const after=(await t.call('/api/admin/finances')).data;assert.equal(after.cash.XOF.refunded,10000);assert.equal(after.cash.XOF.net,0);
+});
+
+test('Rapports ventilés : pays, canal, articles, avances et devises séparés',()=>{
+ const orders=[{country:'CI',source:'site',currency:'XOF',status:'Validée',total:10000,paid:0,details:{paymentLedger:[{type:'receipt',amount:3000}]},lines:[{name:'Robe',quantity:2,price:4000}]},{country:'FR',source:'whatsapp',currency:'EUR',status:'Validée',total:5000,paid:1,lines:[{name:'Robe',quantity:1,price:5000}]},{country:'CI',source:'site',currency:'XOF',status:'Nouvelle',total:99000,details:{shippingPending:true},lines:[{name:'Robe',quantity:5,price:19800}]}];
+ const data=activityReport(orders),b=data.breakdowns;assert.deepEqual(b.XOF.countries,[{name:'CI',orders:1,total:10000,received:3000,outstanding:7000}]);assert.equal(b.XOF.channels[0].name,'site');assert.deepEqual(b.XOF.products,[{name:'Robe',quantity:2,gross:8000}]);assert.equal(b.EUR.countries[0].total,5000);
+ const workbook=activityWorkbook({...data,orders:[]});assert.equal(workbook.getWorksheet('Pays XOF').getCell('D2').value,3000);assert.equal(workbook.getWorksheet('Articles EUR').getCell('C2').value,50);
+});
+
+test('Stock multipays : migration non affectée, transferts et pays de préparation',async()=>{
+ const t=await ready(),id=t.v.id,base={variantId:id,note:'Affectation physique confirmée'},transfer=(from,to,quantity,extra={})=>({key:crypto.randomUUID(),...base,from,to,quantity,...extra});
+ const buckets=async()=>{const data=(await t.call('/api/admin/stock')).data,row=data.rows.find(r=>r.variant_id===id);assert.equal(row.available,row.locations.reduce((n,l)=>n+l.available,0));assert.equal(row.physical,row.locations.reduce((n,l)=>n+l.physical,0));return Object.fromEntries(row.locations.map(l=>[l.country,l]))};
+ let b=await buckets();assert.equal(b.UNASSIGNED.available,2);assert.equal(b.FR.available,0);
+ const first=transfer('UNASSIGNED','FR',1);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',first,'client')).status,403);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',first)).status,201);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',first)).status,200);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',{...first,quantity:2})).status,409);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',transfer('UNASSIGNED','CI',2))).status,409);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',transfer('UNASSIGNED','CI',1))).status,201);
+ b=await buckets();assert.equal(b.UNASSIGNED.available,0);assert.equal(b.FR.available,1);assert.equal(b.CI.available,1);
+ let cfg=(await t.call('/api/bootstrap')).data.settings;
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockByCountry:true,stockRoutes:{CI:'FR'}})).status,200);
+ const res=await t.call('/api/orders','POST',order(t.v,{settingsRevision:2}),'client');assert.equal(res.status,201,JSON.stringify(res.data));
+ const o=res.data;assert.equal(o.lines[0].stock_location,undefined);assert.equal(t.sqlite.prepare('SELECT stock_location FROM order_lines WHERE order_id=?').get(o.id).stock_location,'FR');
+ b=await buckets();assert.equal(b.FR.available,0);assert.equal(b.FR.reserved,1);assert.equal(b.CI.available,1);
+ assert.equal((await t.call('/api/orders','POST',order(t.v,{settingsRevision:2}),'client')).status,409);
+ assert.equal((await t.call('/api/admin/stock/transfer','POST',transfer('FR','CI',1))).status,409);
+ cfg=(await t.call('/api/bootstrap')).data.settings;
+ assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockRoutes:{CI:'CI'}})).status,200);
+ assert.equal((await t.call('/api/order/'+o.id+'/cancel','POST',{},'client')).status,200);
+ b=await buckets();assert.equal(b.FR.available,1);assert.equal(b.FR.reserved,0);assert.equal(b.CI.available,1);
+ const product=(await t.call('/api/admin/data')).data.products.find(p=>p.id===t.p.id);
+ assert.equal((await t.call('/api/admin/product','POST',{...product,variants:product.variants.map(v=>({...v,stock:1}))})).status,409);
+});
+
+test('Stock multipays : vente sociale, retour et inventaire par emplacement',async()=>{
+ const t=await ready(),id=t.v.id,base={variantId:id,note:'Contrôle physique local'},move=(location,type,quantity,extra={})=>t.call('/api/admin/stock/movement','POST',{...base,location,type,quantity,...extra});
+ assert.equal((await move('CI','entry',3)).status,201);
+ assert.equal((await move('CI','unusable',1)).status,201);
+ assert.equal((await move('FR','restore',1)).status,409);
+ assert.equal((await move('CI','restore',1)).status,201);
+ const cfg=(await t.call('/api/bootstrap')).data.settings;assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockByCountry:true})).status,200);
+ const social=await t.call('/api/admin/social-order','POST',{source:'whatsapp',zone:'ci',customer:'Cliente recette',phone:'+000123456789',city:'Abidjan',neighborhood:'Cocody',address:'Adresse fictive',items:[{id,qty:1}],key:crypto.randomUUID()});
+ assert.equal(social.status,201,JSON.stringify(social.data));const o=social.data;assert.equal(o.lines[0].stock_location,'CI');
+ for(const status of ['Validée','Préparation','Expédiée','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:o.id,status,paid:false,paymentPrerequisiteVerified:true})).status,200);
+ // Initiate return through normal customer path for a second site order; social return stays under manager control.
+ const site=await t.call('/api/orders','POST',order(t.v,{settingsRevision:2}),'client');assert.equal(site.status,201);
+ for(const status of ['Validée','Préparation','Expédiée','Livrée'])assert.equal((await t.call('/api/admin/order','PATCH',{id:site.data.id,status,paid:false,paymentPrerequisiteVerified:true})).status,200);
+ const ret={reason:'Taille inadaptée',condition:'Article intact',confirmed:true};
+ assert.equal((await t.call('/api/order/'+site.data.id+'/return','POST',ret,'client')).status,200);
+ assert.equal((await t.call('/api/admin/return','PATCH',{id:site.data.id,action:'approve',note:'Contrôlé'})).status,200);
+ assert.equal((await t.call('/api/admin/return','PATCH',{id:site.data.id,action:'receive',note:'Reçu en stock CI'})).status,200);
+ assert.equal((await t.call('/api/admin/return','PATCH',{id:site.data.id,action:'receive',note:'Double retour'})).status,409);
+ let row=(await t.call('/api/admin/stock')).data.rows[0],ci=row.locations.find(l=>l.country==='CI');assert.equal(ci.available,2);assert.equal(ci.reserved,0);assert.equal(row.available,4);
+ assert.equal((await move('CI','inventory',undefined,{countedPhysical:1})).status,201);
+ row=(await t.call('/api/admin/stock')).data.rows[0];assert.equal(row.locations.find(l=>l.country==='CI').available,1);assert.equal(row.locations.find(l=>l.country==='UNASSIGNED').available,2);assert.equal(row.available,3);
+});
+
+test('Stock multipays : une ancienne réservation revient dans le non-affecté après activation',async()=>{
+ const t=await ready(),res=await t.call('/api/orders','POST',order(t.v),'client');assert.equal(res.status,201);
+ const cfg=(await t.call('/api/bootstrap')).data.settings;assert.equal((await t.call('/api/admin/settings','PUT',{...cfg,stockByCountry:true})).status,200);
+ assert.equal((await t.call('/api/order/'+res.data.id+'/cancel','POST',{},'client')).status,200);
+ const row=(await t.call('/api/admin/stock')).data.rows[0];assert.equal(row.locations.find(l=>l.country==='UNASSIGNED').available,2);assert.equal(row.locations.find(l=>l.country==='CI').available,0);
+});
+
+test('Stock multipays : transferts concurrents ne créent pas de pièces',async()=>{
+ const t=await ready(),make=to=>({key:crypto.randomUUID(),variantId:t.v.id,from:'UNASSIGNED',to,quantity:2,note:'Transfert simultané de recette'});
+ const results=await Promise.all([t.call('/api/admin/stock/transfer','POST',make('FR')),t.call('/api/admin/stock/transfer','POST',make('CI'))]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[201,409]);
+ const row=(await t.call('/api/admin/stock')).data.rows[0];assert.equal(row.available,2);assert.equal(row.locations.reduce((n,l)=>n+l.available,0),2);assert.equal(row.locations.find(l=>l.country==='UNASSIGNED').available,0);
+});
+
+test('Stock multipays : le calculateur client refuse une destination sans stock mais accepte un pays de préparation configuré',async()=>{
+ const t=await ready(),source=(await readFile('app.js','utf8')).replace(/^import .*\n/gm,'').split("$('#cartBtn').onclick=openCart;")[0];
+ const nodes=new Map(),get=s=>{if(!nodes.has(s))nodes.set(s,{value:'',innerHTML:'',classList:{toggle(){},add(){},remove(){}},querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}});return nodes.get(s)};
+ const context={document:{querySelector:get,querySelectorAll:()=>[]},localStorage:{getItem(){}},Intl,setTimeout(){},effectivePrice,ORDER_TRANSITIONS,STANDARD_SIZES,DEFAULT_COLORS};
+ runInNewContext(source+'\nstate={settings:{stockByCountry:true,stockRoutes:{SN:"FR"}},products:[{id:"p",name:"Robe",eur:1000,xof:10000,variants:[{id:"v",stock:3,stockByLocation:{FR:2,CI:1,UNASSIGNED:0}}]}]};cart=[{id:"v",qty:2}];this.sn=checkoutStockIssue({country:"SN"});this.ci=checkoutStockIssue({country:"CI"});this.tg=checkoutStockIssue({country:"TG"});state.settings.stockByCountry=false;this.legacy=checkoutStockIssue({country:"CI"});',context);
+ assert.equal(context.sn,'');assert.match(context.ci,/Stock insuffisant/);assert.match(context.tg,/Stock insuffisant/);assert.match(context.legacy,/Stock insuffisant/);
 });

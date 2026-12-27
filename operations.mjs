@@ -16,8 +16,8 @@ export function refundedOrder(o){
 export function testOrder(o){return !!o?.demo||String(o?.customer||'').trim().toLocaleLowerCase('fr')==='test'||o?.details?.paymentTest===true}
 export function cancellationWindow(o,now=Date.now()){
  const deadline=Date.parse(o.created)+86400000;
- const eligible=Number.isFinite(deadline)&&now<deadline&&!o.paid&&['Nouvelle','Adresse à confirmer','Validée','Préparation'].includes(o.status);
- const reason=cancelledOrder(o)?'Cette commande est déjà clôturée.':o.paid?'Commande payée : contactez le gérant pour une demande d’annulation.':!['Nouvelle','Adresse à confirmer','Validée','Préparation'].includes(o.status)?'L’expédition a commencé : contactez le gérant.':now>=deadline?'Le délai d’annulation de 24 heures est écoulé.':'';
+ const eligible=Number.isFinite(deadline)&&now<deadline&&paymentSummary(o).received===0&&['Nouvelle','Adresse à confirmer','Validée','Préparation'].includes(o.status);
+ const reason=cancelledOrder(o)?'Cette commande est déjà clôturée.':paymentSummary(o).received>0?'Commande payée : contactez le gérant pour une demande d’annulation.':!['Nouvelle','Adresse à confirmer','Validée','Préparation'].includes(o.status)?'L’expédition a commencé : contactez le gérant.':now>=deadline?'Le délai d’annulation de 24 heures est écoulé.':'';
  return {eligible,deadline:Number.isFinite(deadline)?new Date(deadline).toISOString():null,reason};
 }
 function addWorkingDays(date,count){
@@ -45,6 +45,23 @@ export function managementRisks(orders,products=[],now=Date.now()){
 }
 export function normalizePhone(value){return String(value||'').replace(/\D/g,'').replace(/^00/,'')}
 export function parseCosts(value){if(typeof value==='string'){try{return JSON.parse(value)}catch{return {}}}return value||{}}
+// Monetary history is append-only; legacy settled orders remain readable without inventing a date.
+export function paymentEntries(o){
+ const d=parseCosts(o?.details);
+ if(Array.isArray(d.paymentLedger))return d.paymentLedger;
+ if(!o?.paid)return [];
+ const entries=[{id:'legacy',type:'receipt',amount:o.total,date:d.paidOn||null,method:o.payment||'manual',legacy:true}];
+ if(refundedOrder(o))entries.push({id:'legacy-refund',type:'refund',amount:o.total,date:null,method:'manual',legacy:true});
+ return entries;
+}
+export function paymentSummary(o){
+ if(o?.paymentSummary)return o.paymentSummary;
+ const entries=paymentEntries(o),gross=entries.filter(e=>e.type==='receipt').reduce((n,e)=>n+e.amount,0),refunded=entries.filter(e=>e.type==='refund').reduce((n,e)=>n+e.amount,0),received=gross-refunded;
+ const details=parseCosts(o?.details),provisional=!!(o?.shippingPending||details.shippingPending||details.commercialAgreementRequired&&!details.commercialAgreement);
+ const outstanding=cancelledOrder(o)||refundedOrder(o)||provisional?0:Math.max(0,o.total-gross);
+ return {gross,refunded,received,outstanding,provisional};
+}
+export const finalCommercialOrder=o=>!paymentSummary(o).provisional;
 export function salesEvolution(orders,lines,from,to,weekly=false){
  const day=86400000,start=Date.parse(from),end=Date.parse(to),span=(end-start)/day+1;
  const iso=n=>new Date(n).toISOString().slice(0,10);
@@ -57,12 +74,13 @@ export function salesEvolution(orders,lines,from,to,weekly=false){
   const add=(date,fn)=>{const n=Date.parse(date);if(n>=start&&n<=end){fn(current);fn(buckets.get(key(n)))}else if(n>=start-span*day&&n<start)fn(previous)};
   for(const o of orders){
    const details=parseCosts(o.details);
-   if(o.currency!==currency||o.demo||String(o.customer||'').trim().toLowerCase()==='test'||details.paymentTest===true||cancelledOrder(o)||refundedOrder({...o,details}))continue;
-   if(o.paid){if(!o.details||!details.paidOn)missing.payment++;else add(details.paidOn,b=>b.received+=o.total)}
+   if(o.currency!==currency||testOrder({...o,details}))continue;
+   for(const entry of paymentEntries({...o,details})){if(!entry.date){missing.payment++;continue}add(entry.date,b=>b.received+=entry.type==='refund'?-entry.amount:entry.amount);}
+   if(cancelledOrder(o)||refundedOrder({...o,details})||!finalCommercialOrder(o))continue;
    if(o.status==='Livrée'){
     if(!o.delivered_on){missing.delivery++;continue}
     const margin=orderFigures(o,lines.filter(l=>l.order_id===o.id)).margin;
-    add(o.delivered_on,b=>{b.delivered+=o.total;b.count++;if(margin==null)b.incomplete++;else b.margin+=margin});
+    add(o.delivered_on,b=>{b.delivered+=o.total-paymentSummary(o).refunded;b.count++;if(margin==null)b.incomplete++;else b.margin+=margin});
    }
   }
   const finalize=b=>({...b,margin:b.incomplete?null:b.margin});
@@ -74,27 +92,33 @@ export function orderFigures(order,lines){
  const total=key=>lines.length&&lines.every(l=>parseCosts(l.costs)[key]!=null)?lines.reduce((sum,l)=>sum+parseCosts(l.costs)[key]*l.quantity,0):null;
  const purchase=total('purchase'),transport=total('transport'),delivery=order.delivery_cost??null;
  const merchandiseMargin=purchase==null||transport==null?null:order.subtotal-purchase-transport;
- return {purchase,transport,delivery,merchandiseMargin,margin:cancelledOrder(order)||refundedOrder(order)||merchandiseMargin==null||delivery==null?null:merchandiseMargin+order.shipping-delivery};
+ return {purchase,transport,delivery,merchandiseMargin,margin:cancelledOrder(order)||refundedOrder(order)||!finalCommercialOrder(order)||merchandiseMargin==null||delivery==null?null:merchandiseMargin+order.shipping-delivery-paymentSummary(order).refunded};
 }
 export function activityReport(orders,filters={},generatedAt=new Date().toISOString()){
  const rows=orders.filter(o=>!testOrder(o)),currencies=filters.currency?[filters.currency]:['EUR','XOF'];
  const summaries=Object.fromEntries(currencies.map(currency=>{
-  const selected=rows.filter(o=>o.currency===currency),active=selected.filter(o=>!cancelledOrder(o)&&!refundedOrder(o));
+  const selected=rows.filter(o=>o.currency===currency),active=selected.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)&&finalCommercialOrder(o));
   const sum=list=>list.reduce((s,o)=>s+o.total,0);
-  return [currency,{count:selected.length,total:sum(selected),activeCount:active.length,activeTotal:sum(active),received:sum(active.filter(o=>o.paid)),outstanding:sum(active.filter(o=>!o.paid)),statuses:Object.keys(ORDER_TRANSITIONS).map(status=>{const list=selected.filter(o=>o.status===status);return {status,count:list.length,total:sum(list)}})}];
+  return [currency,{count:selected.length,total:sum(selected),activeCount:active.length,activeTotal:active.reduce((n,o)=>n+o.total-paymentSummary(o).refunded,0),received:active.reduce((n,o)=>n+paymentSummary(o).received,0),outstanding:active.reduce((n,o)=>n+paymentSummary(o).outstanding,0),statuses:Object.keys(ORDER_TRANSITIONS).map(status=>{const list=selected.filter(o=>o.status===status);return {status,count:list.length,total:sum(list)}})}];
  }));
- return {generatedAt,filters,orders:rows,summaries};
+ const breakdowns=Object.fromEntries(currencies.map(currency=>{
+  const active=rows.filter(o=>o.currency===currency&&!cancelledOrder(o)&&!refundedOrder(o)&&finalCommercialOrder(o));
+  const group=key=>{const m=new Map();for(const o of active){const name=key(o),v=m.get(name)||{name,orders:0,total:0,received:0,outstanding:0};v.orders++;v.total+=o.total-paymentSummary(o).refunded;v.received+=paymentSummary(o).received;v.outstanding+=paymentSummary(o).outstanding;m.set(name,v)}return [...m.values()].sort((a,b)=>b.total-a.total)};
+  const products=new Map();for(const o of active)for(const l of o.lines||[]){const name=l.name||'Article sans nom',v=products.get(name)||{name,quantity:0,gross:0};v.quantity+=l.quantity;v.gross+=l.price*l.quantity;products.set(name,v)}
+  return [currency,{countries:group(o=>o.country||'Non renseigné'),channels:group(o=>o.source||'site'),products:[...products.values()].sort((a,b)=>b.gross-a.gross)}];
+ }));
+ return {generatedAt,filters,orders:rows,summaries,breakdowns};
 }
 export function financeSummary(orders,lines,expenses,currency,{testOnly=false}={}){
- const relevant=orders.filter(o=>o.currency===currency&&(testOnly?testOrder(o):!testOrder(o))),active=relevant.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)),delivered=active.filter(o=>o.status==='Livrée');
+ const relevant=orders.filter(o=>o.currency===currency&&(testOnly?testOrder(o):!testOrder(o))),active=relevant.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)&&finalCommercialOrder(o)),delivered=active.filter(o=>o.status==='Livrée');
  let knownMargin=0,incomplete=0;
  for(const o of delivered){const items=lines.filter(l=>l.order_id===o.id);let costs=0,missing=o.delivery_cost===null||o.delivery_cost===undefined||!items.length;
  for(const l of items){const c=parseCosts(l.costs);if(c.purchase==null||c.transport==null)missing=true;else costs+=(c.purchase+c.transport)*l.quantity}
- if(missing)incomplete++;else knownMargin+=o.total-costs-o.delivery_cost;
+ if(missing)incomplete++;else knownMargin+=o.total-paymentSummary(o).refunded-costs-o.delivery_cost;
  }
  const overhead=testOnly?0:expenses.filter(e=>e.currency===currency&&!e.voided).reduce((s,e)=>s+e.amount,0);
  const figures=delivered.map(o=>orderFigures(o,lines.filter(l=>l.order_id===o.id)));
  const purchase=figures.some(f=>f.purchase==null)?null:figures.reduce((n,f)=>n+f.purchase,0);
  const transport=figures.some(f=>f.transport==null||f.delivery==null)?null:figures.reduce((n,f)=>n+f.transport+f.delivery,0);
- return {purchase,transport,orders:active.length,ordered:active.reduce((s,o)=>s+o.total,0),received:active.filter(o=>o.paid).reduce((s,o)=>s+o.total,0),outstanding:active.filter(o=>!o.paid).reduce((s,o)=>s+o.total,0),deliveredSales:delivered.reduce((s,o)=>s+o.total,0),knownMargin,incomplete,overhead,estimatedResult:incomplete?null:knownMargin-overhead};
+ return {purchase,transport,orders:active.length,provisional:relevant.filter(o=>!cancelledOrder(o)&&!finalCommercialOrder(o)).length,ordered:active.reduce((s,o)=>s+o.total-paymentSummary(o).refunded,0),received:active.reduce((s,o)=>s+paymentSummary(o).received,0),outstanding:active.reduce((s,o)=>s+paymentSummary(o).outstanding,0),refunded:relevant.reduce((s,o)=>s+paymentSummary(o).refunded,0),deliveredSales:delivered.reduce((s,o)=>s+o.total-paymentSummary(o).refunded,0),knownMargin,incomplete,overhead,estimatedResult:incomplete?null:knownMargin-overhead};
 }
