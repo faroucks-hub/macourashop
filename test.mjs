@@ -1058,3 +1058,9 @@ test('Transport à convenir et registre : accord, avances, remboursement, confid
  const stored=JSON.parse(t.sqlite.prepare('SELECT details FROM orders WHERE id=?').get(o.id).details);assert.equal(stored.paymentLedger.length,2);
  const after=(await t.call('/api/admin/finances')).data;assert.equal(after.cash.XOF.refunded,10000);assert.equal(after.cash.XOF.net,0);
 });
+
+test('Rapports ventilés : pays, canal, articles, avances et devises séparés',()=>{
+ const orders=[{country:'CI',source:'site',currency:'XOF',status:'Validée',total:10000,paid:0,details:{paymentLedger:[{type:'receipt',amount:3000}]},lines:[{name:'Robe',quantity:2,price:4000}]},{country:'FR',source:'whatsapp',currency:'EUR',status:'Validée',total:5000,paid:1,lines:[{name:'Robe',quantity:1,price:5000}]},{country:'CI',source:'site',currency:'XOF',status:'Nouvelle',total:99000,details:{shippingPending:true},lines:[{name:'Robe',quantity:5,price:19800}]}];
+ const data=activityReport(orders),b=data.breakdowns;assert.deepEqual(b.XOF.countries,[{name:'CI',orders:1,total:10000,received:3000,outstanding:7000}]);assert.equal(b.XOF.channels[0].name,'site');assert.deepEqual(b.XOF.products,[{name:'Robe',quantity:2,gross:8000}]);assert.equal(b.EUR.countries[0].total,5000);
+ const workbook=activityWorkbook({...data,orders:[]});assert.equal(workbook.getWorksheet('Pays XOF').getCell('D2').value,3000);assert.equal(workbook.getWorksheet('Articles EUR').getCell('C2').value,50);
+});

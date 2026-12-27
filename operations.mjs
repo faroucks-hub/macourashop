@@ -101,7 +101,13 @@ export function activityReport(orders,filters={},generatedAt=new Date().toISOStr
   const sum=list=>list.reduce((s,o)=>s+o.total,0);
   return [currency,{count:selected.length,total:sum(selected),activeCount:active.length,activeTotal:active.reduce((n,o)=>n+o.total-paymentSummary(o).refunded,0),received:active.reduce((n,o)=>n+paymentSummary(o).received,0),outstanding:active.reduce((n,o)=>n+paymentSummary(o).outstanding,0),statuses:Object.keys(ORDER_TRANSITIONS).map(status=>{const list=selected.filter(o=>o.status===status);return {status,count:list.length,total:sum(list)}})}];
  }));
- return {generatedAt,filters,orders:rows,summaries};
+ const breakdowns=Object.fromEntries(currencies.map(currency=>{
+  const active=rows.filter(o=>o.currency===currency&&!cancelledOrder(o)&&!refundedOrder(o)&&finalCommercialOrder(o));
+  const group=key=>{const m=new Map();for(const o of active){const name=key(o),v=m.get(name)||{name,orders:0,total:0,received:0,outstanding:0};v.orders++;v.total+=o.total-paymentSummary(o).refunded;v.received+=paymentSummary(o).received;v.outstanding+=paymentSummary(o).outstanding;m.set(name,v)}return [...m.values()].sort((a,b)=>b.total-a.total)};
+  const products=new Map();for(const o of active)for(const l of o.lines||[]){const name=l.name||'Article sans nom',v=products.get(name)||{name,quantity:0,gross:0};v.quantity+=l.quantity;v.gross+=l.price*l.quantity;products.set(name,v)}
+  return [currency,{countries:group(o=>o.country||'Non renseigné'),channels:group(o=>o.source||'site'),products:[...products.values()].sort((a,b)=>b.gross-a.gross)}];
+ }));
+ return {generatedAt,filters,orders:rows,summaries,breakdowns};
 }
 export function financeSummary(orders,lines,expenses,currency,{testOnly=false}={}){
  const relevant=orders.filter(o=>o.currency===currency&&(testOnly?testOrder(o):!testOrder(o))),active=relevant.filter(o=>!cancelledOrder(o)&&!refundedOrder(o)&&finalCommercialOrder(o)),delivered=active.filter(o=>o.status==='Livrée');

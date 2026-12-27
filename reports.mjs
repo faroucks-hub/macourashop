@@ -52,6 +52,10 @@ export function activityWorkbook(report){
   synth.addRow(['Encaissé sur ces commandes',null,{formula:'SUM('+range('O')+')',result:summary.received/factor}]);
   synth.addRow(['Reste à encaisser',null,{formula:'SUM('+range('P')+')',result:summary.outstanding/factor}]);
   synth.getColumn(3).numFmt=fmt;style(synth);synth.getRow(11).height=42;
+  const b=report.breakdowns?.[currency];if(b){
+   for(const [name,group] of [['Pays',b.countries],['Canaux',b.channels]]){const sh=book.addWorksheet(name+' '+currency);sh.columns=['Groupe','Commandes','Montant net','Encaissé net','Solde'].map(header=>({header,width:25}));sh.addRows(group.map(v=>[v.name,v.orders,v.total/factor,v.received/factor,v.outstanding/factor]));for(let i=3;i<=5;i++)sh.getColumn(i).numFmt=fmt;style(sh)}
+   const sh=book.addWorksheet('Articles '+currency);sh.columns=[{header:'Nom historique de l’article',width:40},{header:'Quantité commandée',width:25},{header:'Montant brut des lignes (hors frais, remises globales et remboursements)',width:65}];sh.addRows(b.products.map(v=>[v.name,v.quantity,v.gross/factor]));sh.getColumn(3).numFmt=fmt;style(sh);
+  }
  }
  return book;
 }
